@@ -1,6 +1,6 @@
 # Commands
 
-A Command is defined once with `command({ .. })`. Its definition (what Discord stores) and its handler's argument types both come from that one object.
+`command({ .. })` holds what Discord needs to show the Command and the function that answers it. The handler's arguments are typed from the options.
 
 ## Options
 
@@ -17,10 +17,16 @@ export const cookie = command({
     flavor: option.string("Flavor").choices(Flavor),
     count: option.integer("How many", { min: 1, max: 12 }).optional(),
   },
-  handler: (c, { user, flavor, count = 1 }) => `${user.displayName} gets ${count} ${flavor} cookies`,
-  //                      ^?
+  handler: (c, { user, flavor, count = 1 }) => {
+    //                 ^?
+
+
+    return `${user.displayName} gets ${count} ${flavor} cookies`
+  },
 })
 ```
+
+<DiscordMessage command="cookie">Grace gets 3 oat cookies</DiscordMessage>
 
 Option builders: `option.string`, `integer`, `number`, `boolean`, `user`, `channel` (with `types`), `role`, `mentionable` and `attachment`. Values arrive resolved:
 

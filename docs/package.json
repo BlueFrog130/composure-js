@@ -9,6 +9,8 @@
   },
   "devDependencies": {
     "@composurejs/vite": "workspace:*",
+    "@fontsource-variable/jetbrains-mono": "^6.0.1",
+    "@fontsource-variable/onest": "^6.0.1",
     "@shikijs/vitepress-twoslash": "^4.5.0",
     "@types/node": "^26.6.5",
     "composurejs": "workspace:*",

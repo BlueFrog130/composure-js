@@ -5,10 +5,11 @@ import { defineConfig } from "vitepress";
 // error fails `pnpm -C docs build`, so the docs cannot drift from the API (kickoff lesson 19).
 export default defineConfig({
   title: "composurejs",
-  description: "Discord bots over HTTP Interactions, on any fetch runtime",
+  description: "A web framework for Discord bots, in TypeScript and JSX",
   base: "/composure-js/",
   cleanUrls: true,
-  srcExclude: ["**/README.md", "adr/**", "agents/**"],
+  head: [["link", { rel: "icon", type: "image/svg+xml", href: "/composure-js/logo.svg" }]],
+  srcExclude: ["**/README.md", "PRODUCT.md", "DESIGN.md", "adr/**", "agents/**"],
   markdown: {
     codeTransformers: [
       transformerTwoslash({
@@ -33,34 +34,53 @@ export default defineConfig({
     languages: ["js", "jsx", "ts", "tsx"],
   },
   themeConfig: {
+    logo: "/logo.svg",
     nav: [
       { text: "Guide", link: "/guide/getting-started" },
-      { text: "GitHub", link: "https://github.com/BlueFrog130/composure-js" },
+      { text: "Components", link: "/guide/components" },
+      { text: "Troubleshooting", link: "/guide/troubleshooting" },
     ],
     sidebar: {
       "/guide/": [
         {
-          text: "Guide",
+          text: "Start",
           items: [
             { text: "Getting started", link: "/guide/getting-started" },
+            { text: "Local development", link: "/guide/local-dev" },
+            { text: "Deploying", link: "/guide/deploying" },
+          ],
+        },
+        {
+          text: "Build",
+          items: [
             { text: "Commands", link: "/guide/commands" },
             { text: "Responses", link: "/guide/responses" },
             { text: "Components", link: "/guide/components" },
             { text: "Handlers and Views", link: "/guide/views" },
             { text: "Deferring", link: "/guide/deferring" },
+            { text: "Middleware", link: "/guide/middleware" },
+          ],
+        },
+        {
+          text: "Talk to Discord",
+          items: [
             { text: "REST", link: "/guide/rest" },
             { text: "Webhook Events", link: "/guide/events" },
-            { text: "Middleware", link: "/guide/middleware" },
-            { text: "Logging", link: "/guide/logging" },
+          ],
+        },
+        {
+          text: "Run and maintain",
+          items: [
             { text: "Platforms", link: "/guide/platforms" },
-            { text: "Local development", link: "/guide/local-dev" },
-            { text: "Deploying", link: "/guide/deploying" },
             { text: "Testing", link: "/guide/testing" },
+            { text: "Logging", link: "/guide/logging" },
             { text: "Troubleshooting", link: "/guide/troubleshooting" },
           ],
         },
       ],
     },
+    outline: [2, 3],
+    editLink: { pattern: "https://github.com/BlueFrog130/composure-js/edit/main/docs/:path", text: "Edit this page on GitHub" },
     search: { provider: "local" },
     socialLinks: [
       { icon: "github", link: "https://github.com/BlueFrog130/composure-js" },

@@ -1,6 +1,6 @@
 # Platforms
 
-An App answers `fetch(request, env, platform)`, so anything that can call a Web fetch handler can run it. The App is the same on every platform; there are no adapter packages.
+An App answers `fetch(request, env, platform)`, so it runs on anything that can call a Web fetch handler. Your App's code is the same on each platform.
 
 ## Cloudflare Workers
 

@@ -1,6 +1,6 @@
 # Testing
 
-`composurejs/testing` runs your App the way a platform does. Each Interaction is signed with a real Ed25519 key and goes through the full pipeline, while Discord is replaced by a recording transport. Tests never reach Discord.
+`composurejs/testing` sends your App signed Interactions and gives you its answers. They go through the same code as in production, signature check included. Requests your bot makes to Discord are recorded instead of sent.
 
 ```tsx twoslash
 // @filename: app.tsx

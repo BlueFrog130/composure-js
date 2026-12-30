@@ -1,6 +1,6 @@
 # Local development
 
-`vite dev` is the whole loop: it serves the bot, makes it reachable from Discord, points your development application at it, and keeps its Commands in sync while you edit. All of it is configured in one place, the `dev` option of `composure()`:
+While you develop, `vite dev` runs your bot on your machine and has Discord send it real Interactions. Tell it which application and test server to use in the `dev` option of `composure()`:
 
 ```ts twoslash
 import composure, { server } from "@composurejs/vite"

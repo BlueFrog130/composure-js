@@ -1,0 +1,336 @@
+/* The home page. Everything is scoped to .home, which also carries .vp-doc for its Markdown. */
+.home {
+  --gutter: clamp(20px, 5.5vw, 80px);
+  padding-bottom: 96px;
+  overflow-x: clip;
+}
+
+/* Lines up with the nav bar's logo and links. */
+@media (min-width: 960px) {
+  .home {
+    --gutter: 32px;
+  }
+}
+
+.home > section:not(.band),
+.home > header {
+  max-width: 1440px;
+  margin-inline: auto;
+  padding-inline: var(--gutter);
+}
+
+.home .hero {
+  padding-top: clamp(48px, 6vw, 80px);
+}
+
+.home h1 {
+  margin: 0;
+  font-size: clamp(2.75rem, 7.6vw, 6rem);
+  line-height: 1;
+  font-weight: 800;
+  letter-spacing: -0.04em;
+  text-wrap: balance;
+}
+
+.home .hero p {
+  max-width: 44em;
+  margin: 24px 0 28px;
+  color: var(--vp-c-text-2);
+  font-size: clamp(1.1rem, 1.6vw, 1.375rem);
+  line-height: 1.5;
+  text-wrap: pretty;
+}
+
+.home .hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.home .action {
+  display: inline-flex;
+  align-items: center;
+  height: 52px;
+  padding: 0 26px;
+  border-radius: 10px;
+  background: var(--blue);
+  color: #fff;
+  font-size: 1.0625rem;
+  font-weight: 650;
+  text-decoration: none;
+  transition: background-color 0.15s;
+}
+
+.home .action:hover {
+  background: var(--blue-deep);
+  color: #fff;
+}
+
+.create-command {
+  display: flex;
+  align-items: center;
+  max-width: 100%;
+  height: 52px;
+  border: 1px solid var(--vp-c-border);
+  border-radius: 10px;
+  background: var(--vp-c-bg);
+}
+
+.vp-doc .create-command code {
+  overflow-x: auto;
+  padding: 0 8px 0 18px;
+  background: none;
+  color: var(--vp-c-text-1);
+  font-size: 1rem;
+  white-space: nowrap;
+}
+
+.create-command button {
+  flex: none;
+  min-width: 76px;
+  height: 100%;
+  padding: 0 14px;
+  color: var(--vp-c-brand-1);
+  font-size: 0.9375rem;
+  font-weight: 600;
+}
+
+.create-command button:hover {
+  color: var(--vp-c-text-1);
+}
+
+/* Code and its result, in one frame */
+.home .panel {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+  margin-top: 48px;
+}
+
+.home .panel-code {
+  border: 1px solid var(--vp-c-divider);
+  border-right: 0;
+  border-radius: 14px 0 0 14px;
+  background: var(--vp-code-block-bg);
+}
+
+.home .panel-code div[class*="language-"] {
+  margin: 0;
+  border: 0;
+  background: none;
+}
+
+.home .counter-demo {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 0 14px 14px 0;
+  background: var(--dc-bg);
+}
+
+.home .counter-demo .dc-message {
+  flex: 1;
+  margin: 0;
+  padding: 24px;
+  border: 0;
+  border-radius: 0 14px 0 0;
+}
+
+/* Text beside code */
+.home h2 {
+  margin: 0 0 16px;
+  font-size: clamp(1.75rem, 3vw, 2.5rem);
+  line-height: 1.1;
+  font-weight: 750;
+  letter-spacing: -0.03em;
+  text-wrap: balance;
+}
+
+.home h2 .header-anchor {
+  display: none;
+}
+
+.home .split {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+  gap: 32px clamp(32px, 5vw, 72px);
+  align-items: start;
+  margin-top: clamp(80px, 10vw, 136px);
+}
+
+.home .split p,
+.home .band p,
+.home .close p {
+  max-width: 68ch;
+  font-size: 1.0625rem;
+  line-height: 1.65;
+}
+
+.home .split-code > div[class*="language-"],
+.home .split-code > .vp-code-group {
+  margin: 0;
+}
+
+.home .review-demo {
+  display: grid;
+  gap: 12px;
+  margin-top: 24px;
+}
+
+.home .review-demo .dc-message {
+  margin: 0;
+}
+
+.home .review-demo .review-hint {
+  margin: 0;
+  color: var(--vp-c-text-2);
+  font-size: 0.9375rem;
+}
+
+@media (min-width: 960px) {
+  .home .flip {
+    grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+  }
+
+  .home .flip .split-text {
+    order: 2;
+  }
+}
+
+/* The one full-width field of blue */
+.home .band {
+  margin-top: clamp(80px, 10vw, 136px);
+  background: #2566ae;
+  color: #fff;
+}
+
+.home .band-inner {
+  max-width: 1440px;
+  margin-inline: auto;
+  padding: clamp(56px, 7vw, 96px) var(--gutter);
+}
+
+.home .band p {
+  color: #eaf3fc;
+}
+
+.home .band p a,
+.home .band p code {
+  color: #fff;
+}
+
+.home .band p code {
+  background: rgb(255 255 255 / 0.16);
+}
+
+.home .compare {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  gap: 24px clamp(24px, 4vw, 56px);
+  align-items: start;
+  margin: 36px 0 28px;
+}
+
+.home .compare div[class*="language-"] {
+  margin: 0;
+  border: 0;
+  color: var(--vp-c-text-1);
+}
+
+.home .outcomes h3 {
+  margin: 0 0 10px;
+  color: #fff;
+  font-size: 1.0625rem;
+}
+
+.home .failed {
+  margin-bottom: 28px;
+  padding: 16px 20px;
+  border-radius: 8px;
+  background: var(--dc-bg);
+  color: #c8323a;
+  font-size: 1rem;
+}
+
+.dark .home .failed {
+  color: #ff9ea2;
+}
+
+.home .close {
+  margin-top: clamp(80px, 10vw, 136px);
+}
+
+.home .close h2 {
+  font-size: clamp(2.25rem, 5vw, 4rem);
+}
+
+.home .close p {
+  margin-top: 24px;
+}
+
+@media (max-width: 959px) {
+  .home .panel,
+  .home .split,
+  .home .compare {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .home .panel-code {
+    border-right: 1px solid var(--vp-c-divider);
+    border-bottom: 0;
+    border-radius: 14px 14px 0 0;
+  }
+
+  .home .counter-demo,
+  .home .counter-demo .dc-message {
+    border-radius: 0 0 14px 14px;
+  }
+
+  .home .counter-demo .dc-message {
+    border-radius: 0;
+  }
+}
+
+@media (max-width: 639px) {
+  .home div[class*="language-"] {
+    margin-inline: 0;
+    border-radius: 10px;
+  }
+
+  .home .create-command,
+  .home .action {
+    width: 100%;
+  }
+
+  .home .action {
+    justify-content: center;
+  }
+
+  .home .create-command {
+    justify-content: space-between;
+  }
+
+  .vp-doc .create-command code {
+    font-size: 0.875rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .home .action,
+  button.dc-button {
+    transition: none;
+  }
+}
+
+.home .panel .dc-heading {
+  font-size: 30px;
+}
+
+.home .panel .dc-button {
+  min-width: 76px;
+  min-height: 48px;
+  font-size: 17px;
+}
+
+.home .limits p:first-child {
+  margin-top: 0;
+}

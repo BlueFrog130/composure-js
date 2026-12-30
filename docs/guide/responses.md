@@ -1,17 +1,6 @@
 # Responses
 
-A handler answers by returning a value:
-
-| Return | Discord shows |
-|---|---|
-| a string | a message with that text |
-| JSX (`<Container>..</Container>`) | a Components V2 message, checked against [Discord's limits](./components#limits) |
-| `c.ephemeral(x)` / `Ephemeral(x)` | `x`, visible only to the user who invoked it |
-| a `<Modal>` | the modal, opened |
-| `c.defer(..)` | a loading state, then the result ([Deferring](./deferring)) |
-| from a click: markup | the clicked message, updated ([Handlers](./views)) |
-| from a click: `c.reply(x)` | a new message instead |
-| a raw `InteractionResponse` | exactly that, as an escape hatch |
+Whatever a handler returns is the answer. This one returns a message only the person who ran the Command can see:
 
 ```tsx twoslash
 import { command, Container, Text } from "composurejs"
@@ -28,9 +17,26 @@ export const secret = command({
 })
 ```
 
+<DiscordMessage command="secret" ephemeral>
+<div class="dc-container dc-blurple"><div class="dc-heading">The answer is 42</div></div>
+</DiscordMessage>
+
+## What you can return
+
+| Return | Discord shows |
+|---|---|
+| a string | a message with that text |
+| JSX (`<Container>..</Container>`) | a Components V2 message, checked against [Discord's limits](./components#limits) |
+| `c.ephemeral(x)` / `Ephemeral(x)` | `x`, visible only to the user who invoked it |
+| a `<Modal>` | the modal, opened |
+| `c.defer(..)` | a loading state, then the result ([Deferring](./deferring)) |
+| from a click: markup | the clicked message, updated ([Handlers](./views)) |
+| from a click: `c.reply(x)` | a new message instead |
+| a raw `InteractionResponse` | exactly that, as an escape hatch |
+
 ## Message settings
 
-A View is the whole message. Wrap it in `<Message>` for message-level settings:
+Wrap the JSX in `<Message>` to set who gets mentioned or to skip the notification:
 
 ```tsx twoslash
 import { command, Message, Text } from "composurejs"
@@ -65,7 +71,7 @@ export const report = command({
 })
 ```
 
-Answers with files go through Discord's callback endpoint and the HTTP request is answered with 202; composurejs does this for you.
+An answer with files is sent through Discord's callback endpoint, and the HTTP request itself is answered with 202.
 
 ## Errors
 

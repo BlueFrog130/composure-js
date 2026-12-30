@@ -1,6 +1,8 @@
 # Getting started
 
-composurejs builds Discord bots that receive only **HTTP Interactions**. There's no gateway connection, so a bot is a function from a request to a response that runs anywhere `fetch` does: Cloudflare Workers, Node, Bun.
+composurejs is a web framework for Discord. When someone uses a command or presses a button, Discord sends your bot an HTTP request, called an Interaction, and your bot's response is what they see.
+
+This page takes you from an empty folder to a counter you can press in Discord. You need Node 22.12 or later, pnpm, and a Discord server you can add a bot to.
 
 ## Create a bot
 
@@ -8,17 +10,22 @@ composurejs builds Discord bots that receive only **HTTP Interactions**. There's
 pnpm create composurejs my-bot
 ```
 
-Pick Cloudflare Workers, Node or Bun. Each template has the same starting bot (`/ping`, `/greet`, a `/counter` with buttons) and tests.
+It asks where the bot will run: Cloudflare Workers, Node or Bun. The bot is the same for all three, with `/ping`, `/greet`, a `/counter` with buttons, and tests.
 
 ## Connect it to Discord
 
-1. In the [Developer Portal](https://discord.com/developers/applications), create an application **for development** (your Dev Application) and add its bot to a test server. Keep it separate from the one you deploy.
+1. In the [Developer Portal](https://discord.com/developers/applications), create an application and add its bot to a test server. This is your Dev Application. Use a separate application for the bot you deploy.
 2. `pnpm create composurejs` asks for the Dev Application's id (General Information → Application ID) and the test server's id (Developer Mode → right-click the server → Copy Server ID), and writes them into `vite.config.ts`. If you skipped them, fill them in there:
 
 ```ts twoslash
 import composure from "@composurejs/vite"
 // ---cut---
-composure({ dev: { application: "1100146565504565411", guild: "798662131062931547" } })
+composure({
+  dev: {
+    application: "1100146565504565411",
+    guild: "798662131062931547",
+  },
+})
 ```
 
 3. Copy `.env.example` to `.env.local` and fill in the Dev Application's secrets:
@@ -28,13 +35,15 @@ composure({ dev: { application: "1100146565504565411", guild: "79866213106293154
 | `DISCORD_PUBLIC_KEY` | General Information → Public Key |
 | `DISCORD_TOKEN` | Bot → Token |
 
-4. Run `pnpm dev`. It serves the bot, opens a public tunnel, sets the Dev Application's Interactions Endpoint URL to it, and syncs the Commands to your test server. Type `/counter` in Discord and press the button. See [Local development](./local-dev) for what each step does.
+4. Run `pnpm dev`, then type `/counter` in Discord and press the button.
+
+`pnpm dev` opens a tunnel to your machine, tells Discord to send the Dev Application's Interactions there, and updates the Commands in your test server each time you save. [Local development](./local-dev) covers each step.
 
 Production's secrets go in `.env.production.local`, which `pnpm dev` never reads ([Deploying](./deploying#sync)).
 
-## The shape of a bot
+## Your first command
 
-An **App** lists the Commands a bot serves. That list is what answers Interactions and what [Sync](./deploying#sync) publishes to Discord.
+A Command is an object with a name, its options and a handler. The App lists the Commands your bot has:
 
 ```tsx twoslash
 import { App, command, option } from "composurejs"
@@ -43,16 +52,26 @@ export const greet = command({
   name: "greet",
   description: "Greet someone",
   options: { user: option.user("Who to greet") },
-  handler: (c, { user }) => `${c.user.username} waves at ${user.displayName}`,
-  //                ^?
+  handler: (c, { user }) => {
+    //           ^?
+
+
+    return `${c.user.username} waves at ${user.displayName}`
+  },
 })
 
 export const app = new App().command(greet)
 ```
 
-The handler's second argument is typed from `options`. Hover `user` above: it is a `ResolvedUser`, already resolved from the Interaction. Answers are return values: a string, a JSX message, a modal, or a deferred reply ([Responses](./responses)).
+<DiscordMessage command="greet">ada waves at Grace</DiscordMessage>
 
-Buttons answer the same way, written where the button is:
+The handler's second argument is typed from `options`. You asked for a user, so `user` is one, with a `displayName`. Hover anything in these snippets to see its type.
+
+What the handler returns is the answer. It can be a string, as here, or JSX, a modal or a [deferred reply](./deferring). [Responses](./responses) lists them all.
+
+## Your first button
+
+`onClick` takes a function, and the JSX it returns replaces the message:
 
 ```tsx twoslash
 import { Button, Container, Row, Text } from "composurejs"
@@ -67,4 +86,11 @@ export const Counter = ({ count }: { count: number }) => (
 )
 ```
 
-The click updates the message with the markup it returns. There are no ids to choose and nothing to register; [Handlers and Views](./views) explains how.
+If you know React, note that `Counter` keeps no state and nothing re-renders. Each click is a new request, and `count` comes back with it, stored in the button. [Handlers and Views](./views) shows how that works and what a handler can read.
+
+## Next
+
+- [Commands](./commands): options, choices, autocomplete and subcommands.
+- [Components](./components): every tag, and Discord's limits.
+- [Testing](./testing): send your bot a signed Interaction and check the answer.
+- [Deploying](./deploying): build it and publish the Commands.

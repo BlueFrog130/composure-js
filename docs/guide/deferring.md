@@ -64,7 +64,7 @@ Background Work can reach Discord before the deferred reply is registered. The f
 
 ## Auto Defer
 
-You don't have to predict which handlers are slow. If one hasn't answered 2 seconds after the request arrived, composurejs defers for it: a Command gets the loading state, a click or a modal submit from a message is acknowledged without changing anything. When the handler returns, its answer is edited in, as if it had called `c.defer` itself:
+If a handler hasn't answered 2 seconds after the request arrived, composurejs defers for it: a Command gets the loading state, a click or a modal submit from a message is acknowledged without changing anything. When the handler returns, its answer is edited in, as if it had called `c.defer` itself:
 
 ```tsx twoslash
 import { command, Text } from "composurejs"
@@ -83,4 +83,4 @@ export const lookup = command({
 - Change the threshold with `new App({ autoDefer: { after: 2500 } })`, turn it off with `new App({ autoDefer: false })`, or per Command with `autoDefer: false`. A Group's setting covers its subcommands unless they set their own.
 - Autocomplete is never deferred: Discord doesn't allow it.
 
-`c.defer` remains the clearer choice for work you know is slow: it answers at once and states the ephemerality.
+For work you know is slow, use `c.defer`: it answers at once, and you choose whether the reply is ephemeral.

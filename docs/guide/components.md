@@ -1,6 +1,8 @@
 # Components
 
-Messages are JSX built from Discord's Components V2. The tags are exported functions, so your editor completes them and shows each prop's documentation on hover. There's no React: the JSX becomes Discord's component JSON directly.
+Messages are written in JSX with tags for Discord's Components V2. React isn't involved: the JSX becomes Discord's component JSON. Import the tags from `composurejs`, and hover a prop to read its documentation.
+
+The templates already have the TypeScript settings:
 
 ```json
 // tsconfig.json
@@ -19,10 +21,16 @@ export const Card = ({ title, avatar }: { title: string; avatar: string }) => (
       <Text>-# updated just now</Text>
     </Section>
     <Separator spacing="large" />
-    <Section accessory={<Button url="https://discord.com">Open</Button>}>More on the web</Section>
+    <Section accessory={<Button url="https://discord.com">Open</Button>}>
+      More on the web
+    </Section>
   </Container>
 )
 ```
+
+<DiscordMessage>
+<div class="dc-container dc-green"><div style="display:flex;justify-content:space-between;gap:12px"><div><div class="dc-heading">Ada</div><div class="dc-small">updated just now</div></div><img src="/logo.svg" alt="Avatar" width="56" height="56"></div><hr style="margin:18px 0;border-top:1px solid var(--dc-line)"><div style="display:flex;justify-content:space-between;align-items:center;gap:12px"><span>More on the web</span><span class="dc-button">Open</span></div></div>
+</DiscordMessage>
 
 | Tag | Holds |
 |---|---|
@@ -34,9 +42,9 @@ export const Card = ({ title, avatar }: { title: string; avatar: string }) => (
 | `<Gallery>` | 1-10 `<Item>`s (images, videos) |
 | `<File>` | an attached file |
 
-## Text and the newline trap
+## Text and line breaks
 
-JSX drops line breaks and indentation, but Discord markdown is line-based (`## heading`, `- list`, `-# small`). So:
+JSX drops line breaks and indentation, but Discord's markdown needs them (`## heading`, `- list`, `-# small`). Use one `<Text>` per block, `<br />`, or `md`:
 
 ```tsx twoslash
 import { md, Text } from "composurejs"
@@ -93,7 +101,7 @@ The other inputs are `<CheckboxGroup>`, `<FileUpload>` and the selects.
 
 ## Limits
 
-Discord rejects a message that breaks its rules with a bare "This interaction failed", and logs nothing. composurejs checks every message when it renders and throws an error naming the rule instead:
+When a message breaks one of Discord's rules, the user sees "This interaction failed" and nothing says why. composurejs checks each message as it renders, and throws an error such as:
 
 - `<Container> cannot go inside <Container>`
 - `text cannot go inside <Row>`

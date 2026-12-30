@@ -1,6 +1,6 @@
 # Handlers and Views
 
-A View is a function from props to markup. A click is answered by a function written on the button itself:
+A View is a function that takes props and returns JSX. Put a button's handler on the button:
 
 ```tsx twoslash
 import { Button, command, Container, Row, Text } from "composurejs"
@@ -12,7 +12,12 @@ export const Counter = ({ count, owner }: { count: number; owner: string }) => (
     <Text>## Count: {count}</Text>
     <Row>
       {STEPS.map((step) => (
-        <Button onClick={(c) => (c.user.id === owner ? <Counter count={count + step} owner={owner} /> : c.ephemeral("Not yours"))}>
+        <Button
+          onClick={(c) =>
+            c.user.id === owner
+              ? <Counter count={count + step} owner={owner} />
+              : c.ephemeral("Not yours")}
+        >
           +{step}
         </Button>
       ))}
@@ -20,22 +25,28 @@ export const Counter = ({ count, owner }: { count: number; owner: string }) => (
   </Container>
 )
 
-export const counter = command({ name: "counter", description: "A counter", handler: (c) => <Counter count={0} owner={c.user.id} /> })
+export const counter = command({
+  name: "counter",
+  description: "A counter",
+  handler: (c) => <Counter count={0} owner={c.user.id} />,
+})
 ```
 
-Markup a handler returns **updates the clicked message**. `c.reply(..)` and `c.ephemeral(..)` answer with a new message instead. There's nothing to register.
+JSX returned from a handler replaces the clicked message. To send a new message instead, return `c.reply(..)` or `c.ephemeral(..)`.
 
 ## How it works
 
-Discord keeps no state between clicks. Each click is a new HTTP request, possibly handled by a different isolate, possibly after a deploy. The only thing that comes back is the button's `custom_id`, at most 100 characters.
+Each click is a new HTTP request. It may reach a different isolate, or arrive after a deploy, so nothing in memory can be relied on. What does come back is the button's `custom_id`, up to 100 characters that you set when you sent it. composurejs keeps the handler's values there. Press a button and watch it change:
 
-`@composurejs/vite` therefore compiles every `onClick`, `onSelect` and `onSubmit` written as a function:
+<CounterDemo />
+
+To do this, `@composurejs/vite` compiles every `onClick`, `onSelect` and `onSubmit` written as a function:
 
 1. It hoists the function to module scope under a stable **handler id**.
 2. It finds what the function reads from the functions around it. Here that's `owner`, `count` and the loop's `step`. A command handler's `c` counts too.
-3. It writes those values into the `custom_id`, compactly. The counter's ids are `_Kq3vX9a:i2ckt9ru6z01:n0:n5`: an id, then the owner (a snowflake in base 36), the count and the step.
+3. It writes those values into the `custom_id`, compactly. In the counter with an owner, an id looks like `_710hj33~bbmk2:i2ckt9ru6z01:n0:n5`: the handler, the Command it came from, then the owner (a snowflake in base 36), the count and the step.
 
-On a click, the id finds the handler, the values are decoded, and the handler runs with them. **Vite is required**: without the plugin, an `onClick` that is still a function fails at render, saying so.
+On a click, the id finds the handler, and the handler runs with the decoded values. This needs the Vite plugin. Without it, rendering a button whose `onClick` is still a function throws an error that says so.
 
 ## Where a handler can come from
 

@@ -8,5 +8,5 @@ coverage/
 .env.*.local
 *.log
 .tmp/
-.vitepress/cache/
+**/.vitepress/cache/
 packages/*/LICENSE

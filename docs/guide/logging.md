@@ -1,6 +1,6 @@
 # Logging
 
-composurejs logs structured entries: one object per line, with a `msg` and fields. Everything logged while answering an Interaction carries its fields, whether core logged it, your handler did, or a REST call or Background Work did:
+Each log entry is an object with a `msg` and fields. Entries logged while answering an Interaction, by composurejs or by you, also say which Interaction it was:
 
 | Field | |
 | --- | --- |

@@ -1,6 +1,6 @@
 # Middleware
 
-Middleware wraps handlers, as in Hono. It works by return value: `next()` resolves to the inner answer. Return it, return something else to short-circuit, or return nothing to pass it on.
+Middleware runs around your handlers, as in Hono. `next()` resolves to the handler's answer. Return that answer (or nothing) to pass it on, or return something else to replace it.
 
 ```tsx twoslash
 import { App, command, Ephemeral, middleware } from "composurejs"
@@ -19,9 +19,17 @@ const moderation = new App().use(guildOnly).command(ban)
 export const app = new App().use(timing).route(moderation)
 ```
 
-- **Scope.** An App's middleware covers every Command it lists, whether `.use` comes before or after them. A nested App's runs inside its parents' and covers only its own Commands: `guildOnly` above guards `/ban` but no other Command.
-- **Clicks and modal submits** run the middleware of the Command whose answer rendered them, and keep it for whatever they render next. `guildOnly` above also guards the buttons `/ban` answers with, and the buttons those buttons render. Messages sent outside any Command (from a Webhook Event, or with a `BotClient` you built yourself) run the root App's middleware. If the Command is later removed, its old buttons answer "This message is outdated.".
-- **Errors** thrown in middleware reach the [Error Renderer](./responses#errors) like handler errors.
+## Which Commands it covers
+
+An App's middleware covers every Command it lists, whether `.use` comes before or after them. A nested App's runs inside its parents' and covers only its own Commands: `guildOnly` above guards `/ban` but no other Command.
+
+## Clicks and modal submits
+
+These run the middleware of the Command whose answer rendered them, and keep it for whatever they render next. `guildOnly` above also guards the buttons `/ban` answers with, and the buttons those buttons render. Messages sent outside any Command (from a Webhook Event, or with a `BotClient` you built yourself) run the root App's middleware. If the Command is later removed, its old buttons answer "This message is outdated.".
+
+## Errors
+
+Errors thrown in middleware reach the [Error Renderer](./responses#errors) like handler errors.
 
 ## Variables
 
