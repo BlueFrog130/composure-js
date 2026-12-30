@@ -1,5 +1,11 @@
 # create-composurejs
 
+## 0.2.1
+
+### Patch Changes
+
+- [`c8be96c`](https://github.com/BlueFrog130/composure-js/commit/c8be96c90fe07ceb52ad28abd7d0134bf72a32fe) Thanks [@BlueFrog130](https://github.com/BlueFrog130)! - All composurejs packages now release together at one version. A new bot gets versions that install together: `npm create composurejs` failed with a peer dependency conflict after 0.2.0.
+
 ## 0.1.3
 
 ### Patch Changes

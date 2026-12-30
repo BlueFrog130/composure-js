@@ -1,5 +1,11 @@
 # composurejs
 
+## 0.2.1
+
+### Patch Changes
+
+- [`c8be96c`](https://github.com/BlueFrog130/composure-js/commit/c8be96c90fe07ceb52ad28abd7d0134bf72a32fe) Thanks [@BlueFrog130](https://github.com/BlueFrog130)! - A fuller npm description and keywords.
+
 ## 0.2.0
 
 ### Minor Changes
