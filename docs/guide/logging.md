@@ -1,3 +1,8 @@
+---
+title: "Logging in a Discord bot"
+description: "Structured logs for a Discord bot, tagged with the Interaction, command and user: levels, formats, your own logger, and logs in tests."
+---
+
 # Logging
 
 Each log entry is an object with a `msg` and fields. Entries logged while answering an Interaction, by composurejs or by you, also say which Interaction it was:

@@ -1,5 +1,6 @@
 import { transformerTwoslash } from "@shikijs/vitepress-twoslash";
 import { defineConfig } from "vitepress";
+import { pageHead, SITE, writeLlms } from "./seo";
 
 // Every ```ts twoslash / ```tsx twoslash block is compiled against the built packages: a type
 // error fails `pnpm -C docs build`, so the docs cannot drift from the API (kickoff lesson 19).
@@ -8,6 +9,10 @@ export default defineConfig({
   description: "A web framework for Discord bots, in TypeScript and JSX",
   base: "/composure-js/",
   cleanUrls: true,
+  lastUpdated: true,
+  sitemap: { hostname: SITE },
+  transformHead: pageHead,
+  buildEnd: writeLlms,
   head: [["link", { rel: "icon", type: "image/svg+xml", href: "/composure-js/logo.svg" }]],
   srcExclude: ["**/README.md", "PRODUCT.md", "DESIGN.md", "adr/**", "agents/**"],
   markdown: {

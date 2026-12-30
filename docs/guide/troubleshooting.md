@@ -1,3 +1,8 @@
+---
+title: "Fix \"This interaction failed\" and other errors"
+description: "Why Discord says \"This interaction failed\", why commands don't show up or an endpoint won't save, and how to fix build, token and tunnel errors."
+---
+
 # Troubleshooting
 
 ## In Discord

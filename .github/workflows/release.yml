@@ -29,6 +29,8 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # The Version Packages PR gets no CI run (GITHUB_TOKEN opened it), so check before publishing.
+      - run: node scripts/check-versions.mjs
       # Builds every package, so the publish ships fresh dist.
       - run: pnpm test
       - uses: changesets/action@v2

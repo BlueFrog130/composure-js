@@ -1,3 +1,8 @@
+---
+title: "Discord Components V2 in JSX"
+description: "Write Discord messages and modals in JSX with Components V2 tags: containers, sections, buttons, selects and text, with their limits and placement rules."
+---
+
 # Components
 
 Messages are written in JSX with tags for Discord's Components V2. React isn't involved: the JSX becomes Discord's component JSON. Import the tags from `composurejs`, and hover a prop to read its documentation.

@@ -1,3 +1,8 @@
+---
+title: "Responding to Discord Interactions"
+description: "What a composurejs handler can return: text, JSX, ephemeral messages, files and message settings, and what the user sees when a handler throws."
+---
+
 # Responses
 
 Whatever a handler returns is the answer. This one returns a message only the person who ran the Command can see:

@@ -1,3 +1,8 @@
+---
+title: "Develop a Discord bot locally"
+description: "Run a Discord bot on your machine with vite dev: it opens a tunnel, points a development application at it and syncs commands to a test server on every save."
+---
+
 # Local development
 
 While you develop, `vite dev` runs your bot on your machine and has Discord send it real Interactions. Tell it which application and test server to use in the `dev` option of `composure()`:

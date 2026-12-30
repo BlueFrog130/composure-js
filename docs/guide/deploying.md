@@ -1,3 +1,8 @@
+---
+title: "Deploy a Discord bot to Workers, Node or Bun"
+description: "Build a Discord bot with Vite for Cloudflare Workers, Node or Bun, sync its slash commands, and keep buttons on old messages working across deploys."
+---
+
 # Deploying
 
 ## Build

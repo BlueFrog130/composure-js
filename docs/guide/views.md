@@ -1,3 +1,8 @@
+---
+title: "Discord button, select and modal handlers"
+description: "Put onClick, onSelect and onSubmit handlers on Discord buttons, selects and modals. How state travels in the custom_id, and how to build typed forms."
+---
+
 # Handlers and Views
 
 A View is a function that takes props and returns JSX. Put a button's handler on the button:

@@ -58,7 +58,7 @@ pnpm create composurejs my-bot
 
 Pick Cloudflare Workers, Node or Bun, give it your development application and a test server, then `pnpm dev`. It serves the bot, opens a tunnel, points the application at it and syncs your Commands. Type `/counter` in Discord.
 
-The [getting started guide](https://bluefrog130.github.io/composure-js/guide/getting-started) walks through it.
+The [getting started guide](https://bluefrog130.github.io/composure-js/guide/getting-started) walks through it. For coding agents, the guide is also [llms.txt](https://bluefrog130.github.io/composure-js/llms.txt) and [llms-full.txt](https://bluefrog130.github.io/composure-js/llms-full.txt).
 
 ## Features
 

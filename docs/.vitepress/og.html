@@ -1,0 +1,70 @@
+<!doctype html>
+<!-- Source of public/og.png (1200x630). From docs/, after pnpm install:
+     chrome --headless --allow-file-access-from-files --hide-scrollbars --window-size=1200,630 --screenshot=<absolute path>/public/og.png file:///<absolute path>/.vitepress/og.html -->
+<meta charset="utf-8" />
+<style>
+  @font-face {
+    font-family: Onest;
+    src: url(../node_modules/@fontsource-variable/onest/files/onest-latin-wght-normal.woff2);
+    font-weight: 100 900;
+  }
+  @font-face {
+    font-family: Mono;
+    src: url(../node_modules/@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-wght-normal.woff2);
+    font-weight: 100 800;
+  }
+  * {
+    box-sizing: border-box;
+    margin: 0;
+  }
+  body {
+    width: 1200px;
+    height: 630px;
+    padding: 64px;
+    background: #14171d;
+    color: #eaeef5;
+    font-family: Onest;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 20px;
+    font-size: 38px;
+    font-weight: 600;
+  }
+  h1 {
+    font-size: 80px;
+    line-height: 1.05;
+    letter-spacing: -0.03em;
+    font-weight: 700;
+  }
+  pre {
+    background: #1f242d;
+    border: 1px solid #2c333f;
+    border-radius: 14px;
+    padding: 28px 32px;
+    font: 27px/1.55 Mono;
+    color: #aab4c3;
+  }
+  b {
+    color: #7db5f0;
+    font-weight: 500;
+  }
+  i {
+    color: #eaeef5;
+    font-style: normal;
+  }
+  p {
+    font-size: 29px;
+    color: #aab4c3;
+  }
+</style>
+<div class="brand"><img src="../public/logo.svg" width="64" height="64" />composurejs</div>
+<h1>Discord bots in JSX</h1>
+<pre>&lt;<b>Button</b> onClick={() =&gt; <i>&lt;<b>Counter</b> count={count + 1} /&gt;</i>}&gt;
+  +1
+&lt;/<b>Button</b>&gt;</pre>
+<p>TypeScript, on Cloudflare Workers, Node and Bun</p>

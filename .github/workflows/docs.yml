@@ -21,6 +21,8 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0 # page dates come from git history
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v5
         with:

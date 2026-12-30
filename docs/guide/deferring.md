@@ -1,3 +1,8 @@
+---
+title: "Deferring slow Discord Interactions"
+description: "Discord waits 3 seconds for an answer. Use c.defer or Auto Defer to show a loading state, then edit the message when slow work finishes."
+---
+
 # Deferring
 
 Discord waits 3 seconds for an answer. For anything slower, `c.defer` answers right away with a loading state, then edits the message with the result:

@@ -1,7 +1,7 @@
 {
   "name": "composurejs",
   "version": "0.2.0",
-  "description": "Discord bots over HTTP interactions, on any fetch runtime",
+  "description": "TypeScript and JSX framework for Discord bots over HTTP interactions, on Cloudflare Workers, Node and Bun",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
@@ -13,8 +13,15 @@
   "keywords": [
     "discord",
     "discord-bot",
+    "discord-interactions",
+    "discord-components-v2",
+    "slash-commands",
     "interactions",
+    "framework",
+    "typescript",
     "cloudflare-workers",
+    "bun",
+    "serverless",
     "vite",
     "jsx"
   ],

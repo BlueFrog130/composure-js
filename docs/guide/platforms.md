@@ -1,3 +1,8 @@
+---
+title: "Discord bots on Cloudflare Workers, Node and Bun"
+description: "Run the same Discord bot on Cloudflare Workers, Node, Bun or your own fetch server, and load its credentials on each."
+---
+
 # Platforms
 
 An App answers `fetch(request, env, platform)`, so it runs on anything that can call a Web fetch handler. Your App's code is the same on each platform.

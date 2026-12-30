@@ -1,3 +1,8 @@
+---
+title: "Testing a Discord bot"
+description: "Test Discord commands, button clicks and modals without reaching Discord: send signed Interactions to your App and check its answers."
+---
+
 # Testing
 
 `composurejs/testing` sends your App signed Interactions and gives you its answers. They go through the same code as in production, signature check included. Requests your bot makes to Discord are recorded instead of sent.

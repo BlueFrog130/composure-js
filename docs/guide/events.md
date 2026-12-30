@@ -1,3 +1,8 @@
+---
+title: "Discord Webhook Events"
+description: "Handle Discord Webhook Events, such as an app being authorized or an entitlement being created, over HTTP with one typed function."
+---
+
 # Webhook Events
 
 Discord sends some notifications by HTTP rather than as Interactions: an app was authorized, an entitlement was created. Set the app's **Event Webhooks URL** to your bot's `/events`, and handle them with one function:

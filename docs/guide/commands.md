@@ -1,3 +1,8 @@
+---
+title: "Discord slash commands in TypeScript"
+description: "Define Discord slash commands with typed options, choices, autocomplete, subcommand groups, context menu commands and localizations."
+---
+
 # Commands
 
 `command({ .. })` holds what Discord needs to show the Command and the function that answers it. The handler's arguments are typed from the options.

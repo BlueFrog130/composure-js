@@ -1,3 +1,8 @@
+---
+title: "Middleware and permissions for Discord bots"
+description: "Run code around Discord commands, button clicks and modal submits: guards, timing, shared variables, error handling and permission checks."
+---
+
 # Middleware
 
 Middleware runs around your handlers, as in Hono. `next()` resolves to the handler's answer. Return that answer (or nothing) to pass it on, or return something else to replace it.

@@ -3,5 +3,13 @@
   "semi": true,
   "printWidth": 180,
   "sortPackageJson": false,
-  "ignorePatterns": ["pnpm-lock.yaml", "**/*.md", ".changeset/**", "packages/composurejs/spec/**", "packages/composurejs/src/rest/schema.d.ts", "**/composure.handlers.json"]
+  "ignorePatterns": [
+    "pnpm-lock.yaml",
+    "**/*.md",
+    "docs/public/google*.html",
+    ".changeset/**",
+    "packages/composurejs/spec/**",
+    "packages/composurejs/src/rest/schema.d.ts",
+    "**/composure.handlers.json"
+  ]
 }

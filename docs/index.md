@@ -1,7 +1,7 @@
 ---
 layout: page
-title: Discord bots in JSX
-titleTemplate: composurejs
+title: "composurejs: Discord bots in TypeScript and JSX"
+titleTemplate: false
 description: composurejs is a web framework for Discord. Write commands, messages and click handlers in TypeScript and JSX, and deploy to Cloudflare Workers, Node or Bun.
 ---
 

@@ -1,3 +1,8 @@
+---
+title: "Discord REST API client in TypeScript"
+description: "Call Discord's REST API with typed endpoint functions: follow-up messages, the bot client, retries, rate limits, and endpoints that aren't wrapped."
+---
+
 # REST
 
 Two clients reach Discord's REST API from a handler:

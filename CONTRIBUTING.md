@@ -14,9 +14,11 @@ record a new decision as the next ADR.
 
 ## Releasing
 
-Packages are versioned independently with [Changesets](https://github.com/changesets/changesets).
+The published packages release together at one version, with
+[Changesets](https://github.com/changesets/changesets).
 A change to a published package (`composurejs`, `@composurejs/vite`, `@composurejs/cli`,
 `@composurejs/eslint-plugin`, `create-composurejs`) needs a changeset: `pnpm changeset`. On `main`,
 the release workflow opens a "Version Packages" PR that applies them (versions and changelogs);
 merging it publishes to npm through trusted publishing, with provenance. Never bump versions by
-hand.
+hand; `node scripts/check-versions.mjs` (in CI and before a publish) checks that they agree. A new
+published package goes in `fixed` in `.changeset/config.json`.

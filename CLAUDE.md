@@ -24,7 +24,7 @@ The example's Vite configs import the built `@composurejs/vite` (dist), as a bot
 
 REST: `spec/openapi.json` is Discord's spec at the commit in `spec/PINNED`; `node packages/composurejs/scripts/update-spec.mjs [sha]` refreshes it and regenerates `src/rest/schema.d.ts` (via TypeScript 5.9 in `pnpm dlx`; openapi-typescript cannot run on TypeScript 7). A new Endpoint goes in `ROUTES` with the spec's exact path and operationId; `PRINT_UNIMPLEMENTED=1 pnpm vitest run rest-spec` lists the rest.
 
-Releases: Changesets (`pnpm changeset` for any change to composurejs, @composurejs/vite, @composurejs/cli, @composurejs/eslint-plugin, create-composurejs; never bump versions by hand). `.github/workflows/release.yml` opens the Version Packages PR and publishes on merge (NPM_TOKEN). Packages ship `dist` + LICENSE (copied in `prepack`).
+Releases: Changesets (`pnpm changeset` for any change to composurejs, @composurejs/vite, @composurejs/cli, @composurejs/eslint-plugin, create-composurejs; never bump versions by hand). All five release together at one version (`fixed` in `.changeset/config.json`, ADR 0021); `node scripts/check-versions.mjs` checks it in CI and before a publish. `.github/workflows/release.yml` opens the Version Packages PR and publishes on merge (NPM_TOKEN). Packages ship `dist` + LICENSE (copied in `prepack`).
 
 Use pnpm only. pnpm 12 blocks dependency build scripts unless they're listed in `allowBuilds` in `pnpm-workspace.yaml`.
 
@@ -47,7 +47,7 @@ Use pnpm only. pnpm 12 blocks dependency build scripts unless they're listed in 
 
 ## Rules
 
-- Docs: `docs/guide/*.md`, one chapter per topic; code blocks that show API use ```ts twoslash / ```tsx twoslash so a type error fails the docs build (`// ---cut---` hides setup, `// @filename:` splits files). docs pins TypeScript 5.9 because twoslash needs the TypeScript 5 compiler API. Update the chapter when an API changes. The home page (`docs/index.md`) and the Discord previews (`docs/.vitepress/theme/components`: `<DiscordMessage>`, `<CounterDemo>`, `<ReviewDemo>`) repeat core's `custom_id` format and Form errors by hand: keep them in step (ADR 0020). Design facts are in `docs/DESIGN.md`.
+- Docs: `docs/guide/*.md`, one chapter per topic; code blocks that show API use ```ts twoslash / ```tsx twoslash so a type error fails the docs build (`// ---cut---` hides setup, `// @filename:` splits files). docs pins TypeScript 5.9 because twoslash needs the TypeScript 5 compiler API. Update the chapter when an API changes. A chapter needs a `title` and `description` in its frontmatter and a sidebar entry: `docs/.vitepress/seo.ts` builds the head tags, `llms.txt` and `llms-full.txt` from them (ADR 0033). `docs/public/og.png` is rendered from `docs/.vitepress/og.html`. The home page (`docs/index.md`) and the Discord previews (`docs/.vitepress/theme/components`: `<DiscordMessage>`, `<CounterDemo>`, `<ReviewDemo>`) repeat core's `custom_id` format and Form errors by hand: keep them in step (ADR 0020). Design facts are in `docs/DESIGN.md`.
 
 - Core (all of `packages/composurejs/src`) must not use Node APIs or types. `tsconfig.core.json` enforces it.
 - Zero runtime dependencies. `discord-api-types` is imported with `import type` only, so its enums are restated in `src/discord.ts`.
