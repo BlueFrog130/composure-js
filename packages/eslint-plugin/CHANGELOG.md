@@ -1,5 +1,12 @@
 # @composurejs/eslint-plugin
 
+## 0.2.1
+
+### Patch Changes
+
+- Updated dependencies [[`c8be96c`](https://github.com/BlueFrog130/composure-js/commit/c8be96c90fe07ceb52ad28abd7d0134bf72a32fe)]:
+  - composurejs@0.2.1
+
 ## 0.2.0
 
 ### Minor Changes

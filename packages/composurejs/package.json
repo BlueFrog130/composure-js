@@ -1,6 +1,6 @@
 {
   "name": "composurejs",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "TypeScript and JSX framework for Discord bots over HTTP interactions, on Cloudflare Workers, Node and Bun",
   "license": "Apache-2.0",
   "repository": {
