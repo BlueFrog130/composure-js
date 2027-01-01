@@ -15,13 +15,18 @@ import { chatInput, TestKey, TestResponse, type Buildable } from "composurejs/te
 const root = fileURLToPath(new URL("..", import.meta.url));
 const key = await TestKey.generate();
 
-function viteBuild(...args: string[]) {
-  execFileSync("pnpm", ["exec", "vite", "build", "--logLevel", "error", ...args], { cwd: root, stdio: "pipe", shell: process.platform === "win32" });
+// Not dist/, which `pnpm size` and `coldstart` measure. NODE_ENV as in a real build: Vitest's "test"
+// would compile a development bundle.
+const OUT = ".tmp/build";
+
+function viteBuild() {
+  const env = { ...process.env, NODE_ENV: "production" };
+  execFileSync("pnpm", ["exec", "vite", "build", "--logLevel", "error", "--outDir", OUT], { cwd: root, env, stdio: "pipe", shell: process.platform === "win32" });
 }
 
 // The Node/Bun config a bot would have, `plugins: [composure(), server()]`; built once for both.
 let serverBuilt: Promise<unknown> | undefined;
-const buildServer = () => (serverBuilt ??= build({ root, configFile: false, logLevel: "error", plugins: [composure(), serverPlugin({ outDir: "dist/server" })] }));
+const buildServer = () => (serverBuilt ??= build({ root, configFile: false, logLevel: "error", plugins: [composure(), serverPlugin({ outDir: `${OUT}-server` })] }));
 
 /** /counter, then press +5 on the message it answered with, against `send`. */
 async function clickThrough(send: (body: string) => Promise<{ status: number; json: unknown }>) {
@@ -92,7 +97,7 @@ describe("vite build", { timeout: 60_000 }, () => {
     let server: { child: ChildProcess; port: number };
     beforeAll(async () => {
       await buildServer();
-      server = await startServer(process.execPath, ["dist/server/index.js"]);
+      server = await startServer(process.execPath, [`${OUT}-server/index.js`]);
     }, 60_000);
     afterAll(() => void server?.child.kill());
 
@@ -106,7 +111,7 @@ describe("vite build", { timeout: 60_000 }, () => {
     let server: { child: ChildProcess; port: number };
     beforeAll(async () => {
       await buildServer();
-      server = await startServer("bun", ["dist/server/index.js"]);
+      server = await startServer("bun", [`${OUT}-server/index.js`]);
     }, 60_000);
     afterAll(() => void server?.child.kill());
 
@@ -123,7 +128,7 @@ describe("vite build", { timeout: 60_000 }, () => {
       mf = new Miniflare(
         convertV4MiniflareOptions({
           modules: true,
-          scriptPath: `${root}dist/composurejs_example_bot/index.js`,
+          scriptPath: `${root}${OUT}/composurejs_example_bot/index.js`,
           compatibilityDate: "2026-10-01",
           bindings: { DISCORD_PUBLIC_KEY: key.publicKey },
         }),

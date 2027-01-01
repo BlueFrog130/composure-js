@@ -20,7 +20,7 @@ pnpm -C examples/bot dev       # vite dev on workerd; needs DISCORD_PUBLIC_KEY i
 pnpm vitest run --project bot  # composurejs's own bot (bots/composure); its build test needs pnpm build first
 ```
 
-The example's Vite configs import the built `@composurejs/vite` (dist), as a bot would; its Vitest config imports the plugin's source. `examples/bot/test/build.test.ts` runs the real `vite build` (the Worker, and `[composure(), server()]` through Vite's `build()` into `dist/server`) and drives the output (Node/Bun processes, the Worker in Miniflare, which must match wrangler's version); it skips Bun when `bun` is not on PATH.
+The example's Vite configs import the built `@composurejs/vite` (dist), as a bot would; its Vitest config imports the plugin's source. `examples/bot/test/build.test.ts` runs the real `vite build` (the Worker, and `[composure(), server()]` through Vite's `build()` into `.tmp/`, so the `dist/` that `size` and `coldstart` measure stays a real build) and drives the output (Node/Bun processes, the Worker in Miniflare, which must match wrangler's version); it skips Bun when `bun` is not on PATH.
 
 REST: `spec/openapi.json` is Discord's spec at the commit in `spec/PINNED`; `node packages/composurejs/scripts/update-spec.mjs [sha]` refreshes it and regenerates `src/rest/schema.d.ts` (via TypeScript 5.9 in `pnpm dlx`; openapi-typescript cannot run on TypeScript 7). A new Endpoint goes in `ROUTES` with the spec's exact path and operationId; `PRINT_UNIMPLEMENTED=1 pnpm vitest run rest-spec` lists the rest.
 
