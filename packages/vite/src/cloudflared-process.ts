@@ -7,11 +7,33 @@ import type { DevLog } from "./dev-log.ts";
 /** Starts cloudflared with these arguments and extra environment (tests swap in a stand-in). */
 export type SpawnCloudflared = (args: string[], env: Record<string, string>) => ChildProcess;
 
-/** Starts `binary` (from `resolveCloudflared`), its output piped. */
+/** Starts `binary` (from `resolveCloudflared`), its output piped, with {@link cloudflaredEnv} and `env`. */
 export const spawnCloudflared =
   (binary: string): SpawnCloudflared =>
   (args, env) =>
-    spawn(binary, args, { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, ...env } });
+    spawn(binary, args, { stdio: ["ignore", "pipe", "pipe"], env: { ...cloudflaredEnv(process.env), ...env } });
+
+/** What cloudflared needs of the environment, in upper case. */
+const NEEDED = new Set([
+  // To run, and to find ~/.cloudflared.
+  ...["PATH", "HOME", "USER", "LOGNAME", "XDG_CONFIG_HOME", "TMPDIR", "TMP", "TEMP", "LANG", "TZ"],
+  ...["SYSTEMROOT", "WINDIR", "SYSTEMDRIVE", "COMSPEC", "PATHEXT", "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "USERNAME", "APPDATA", "LOCALAPPDATA", "PROGRAMDATA"],
+  // To reach Cloudflare from this network.
+  ...["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "SSL_CERT_FILE", "SSL_CERT_DIR"],
+]);
+
+/**
+ * The part of `env` cloudflared gets: what it needs to run, and its own `TUNNEL_*` settings. The
+ * rest of a developer's environment (bot tokens, cloud keys) is none of its business, all the more
+ * as it can be a downloaded binary. A tunnel's token is passed on purpose or not at all.
+ */
+export function cloudflaredEnv(env: Record<string, string | undefined>): Record<string, string> {
+  const kept = Object.entries(env).filter((entry): entry is [string, string] => {
+    const name = entry[0].toUpperCase();
+    return entry[1] !== undefined && (NEEDED.has(name) || (name.startsWith("TUNNEL_") && !name.startsWith("TUNNEL_TOKEN")));
+  });
+  return Object.fromEntries(kept);
+}
 
 /** How long cloudflared gets to stop before it is killed, in ms. */
 const STOP_LIMIT = 5000;
