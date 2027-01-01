@@ -4,8 +4,8 @@ import type { Upload } from "../components.ts";
 import type { InteractionResponse } from "../discord.ts";
 import { DiscordApiError } from "../errors.ts";
 import { type RequestBody, type ResponseBody, RestClient, type RestOptions } from "./client.ts";
-import { ROUTES } from "./endpoints.ts";
 import { type MessageInput, toMessageBody } from "./message.ts";
+import * as ROUTES from "./routes.ts";
 import { multipart } from "../transport.ts";
 
 type EditBody = RequestBody<"update_original_webhook_message">;
