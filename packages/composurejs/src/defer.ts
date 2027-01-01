@@ -2,24 +2,25 @@
 import type { Built } from "./app.ts";
 import { splitRoute } from "./codec.ts";
 import type { AutoDeferSetting } from "./command.ts";
-import { type Context, ROUTE } from "./context.ts";
+import type { Context } from "./context.ts";
 import { type Interaction, InteractionType, MessageFlags, ResponseType } from "./discord.ts";
 import { type CommandData, findLeaf } from "./dispatch.ts";
-import { errorOutput } from "./error-renderer.ts";
-import { ResponseError } from "./errors.ts";
+import { defaultError, renderError } from "./error-renderer.ts";
+import { DiscordApiError, ResponseError } from "./errors.ts";
+import { isNode } from "./jsx/node.ts";
 import { serializeError } from "./log.ts";
-import { type Answer, type Deferred, Ephemeral, isDeferred, unwrapEphemeral } from "./response.ts";
-import { messageBody, toMessageBody } from "./rest/message.ts";
+import { type Answer, asEphemeral, dataOf, type Deferral, deferralResponse, type Deferred, hasFlag, rerendered, sourceMessage, toAnswer } from "./response.ts";
+import { messageBody } from "./rest/message.ts";
 import type { Env } from "./types.ts";
 
-/** What an Auto Defer sends: a loading reply (type 5, maybe ephemeral) or an acknowledged update (type 6). */
+/** What the user has while the answer is pending: a loading reply, or the clicked message as it was. */
 export interface Sent {
-  kind: "message" | "update";
+  /** `deleted`: the loading reply made way for a private answer. */
+  kind: Deferral["kind"] | "deleted";
   ephemeral: boolean;
 }
 
 export const TIMED_OUT = Symbol("composurejs.timedOut");
-const AUTO_DEFER_PUBLIC = 'A public Auto Defer was answered ephemerally; set autoDefer: "ephemeral" on the Command';
 
 export async function raceTimer<T>(promise: Promise<T>, ms: number): Promise<T | typeof TIMED_OUT> {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -35,10 +36,10 @@ export async function raceTimer<T>(promise: Promise<T>, ms: number): Promise<T |
  * Whether this Interaction gets Auto Defer, how long to wait, and what deferring sends (ADR 0027).
  * Commands, clicks and modal submits; never Ping or autocomplete, which cannot be deferred.
  */
-export function autoDeferOf<E extends Env>(built: Built<E>, interaction: Interaction, receivedAt: number): { wait: number; sent: Sent } | undefined {
+export function autoDeferOf<E extends Env>(built: Built<E>, interaction: Interaction, receivedAt: number): { wait: number; deferral: Deferral } | undefined {
   if (built.autoDeferAfter === undefined) return undefined;
   let setting: AutoDeferSetting | undefined;
-  let kind: Sent["kind"];
+  let kind: Deferral["kind"];
   switch (interaction.type) {
     case InteractionType.ApplicationCommand: {
       const command = built.commands.get(`${interaction.data.type}:${interaction.data.name}`)?.command;
@@ -51,83 +52,101 @@ export function autoDeferOf<E extends Env>(built: Built<E>, interaction: Interac
     case InteractionType.ModalSubmit: {
       const { route } = splitRoute(interaction.data.custom_id);
       setting = route === undefined ? undefined : built.routes.get(route)?.command.autoDefer;
-      kind = interaction.type === InteractionType.MessageComponent || ("message" in interaction && interaction.message !== undefined) ? "update" : "message";
+      kind = sourceMessage(interaction) ? "update" : "message";
       break;
     }
     default:
       return undefined;
   }
   if (setting === false) return undefined;
-  return { wait: Math.max(0, built.autoDeferAfter - (Date.now() - receivedAt)), sent: { kind, ephemeral: kind === "message" && setting === "ephemeral" } };
-}
-
-/** Delivers an answer rendered after its Interaction was deferred: edits the original, or follows up. */
-export async function deliver<E extends Env>(c: Context<E>, answer: Answer, sent: Sent): Promise<void> {
-  const { response, files } = answer;
-  const data: Record<string, unknown> = { ...(response as { data?: Record<string, unknown> }).data };
-  const flags = (data.flags as number | undefined) ?? 0;
-  switch (response.type) {
-    case ResponseType.ChannelMessageWithSource: {
-      const ephemeral = (flags & MessageFlags.Ephemeral) !== 0;
-      // A new message from a click (c.reply): the clicked message stays as it is.
-      if (sent.kind === "update") return void (await c.client.followup(messageBody(data, files)));
-      if (ephemeral && !sent.ephemeral) {
-        // Discord fixed the loading reply as public; a private answer replaces it.
-        c.log.warn({ msg: AUTO_DEFER_PUBLIC });
-        await c.client.deleteOriginal();
-        return void (await c.client.followup(messageBody(data, files)));
-      }
-      // Edits cannot change ephemerality: the loading reply already fixed it.
-      const kept = flags & ~MessageFlags.Ephemeral;
-      if (kept) data.flags = kept;
-      else delete data.flags;
-      return void (await c.client.editOriginal(messageBody(data, files)));
-    }
-    case ResponseType.UpdateMessage:
-      return void (await c.client.editOriginal(messageBody(data, files)));
-    case ResponseType.Modal:
-      throw new ResponseError("A modal cannot open after Auto Defer deferred the Interaction: open it before other slow work, or set autoDefer: false");
-  }
-  throw new ResponseError(`An answer of type ${response.type} cannot follow Auto Defer`);
-}
-
-/** The Error Renderer's output for work that failed after deferring: edits the loading reply, else an ephemeral follow-up. */
-export async function reportFailure<E extends Env>(built: Built<E>, c: Context<E>, error: unknown, sent: Sent): Promise<void> {
-  try {
-    const [output] = unwrapEphemeral(await errorOutput(built, error, c));
-    if (sent.kind === "update") await c.client.followup(Ephemeral(output));
-    else await c.client.editOriginal(await toMessageBody(output as never, { route: c[ROUTE] }));
-  } catch (reportError) {
-    c.log.error({ msg: "Reporting failed deferred work failed", error: serializeError(reportError) });
-  }
+  return { wait: Math.max(0, built.autoDeferAfter - (Date.now() - receivedAt)), deferral: { kind, ephemeral: kind === "message" && setting === "ephemeral" } };
 }
 
 /**
- * Background Work of a Deferred Response: run the work, then edit the original (the deferred
- * reply, or the component's message for deferUpdate). On failure the Error Renderer's output
- * edits the original, or for deferUpdate goes out as an ephemeral follow-up, so the component's
- * message keeps its state (composure-rs ADR 0006). `sent` is what Discord was answered with, which
- * differs from what the work asked for when Auto Defer answered first (ADR 0027).
+ * Background Work after a deferral: waits for the work of a `c.defer` or `c.deferUpdate`, then
+ * delivers the answer. When that fails, the Error Renderer's output goes out instead.
+ *
+ * `answer` is what the handler returned. `sent` is how Discord was answered meanwhile, which is not
+ * always what the handler asked for: Auto Defer may have answered first (ADR 0027).
  */
-export async function runDeferred<E extends Env>(built: Built<E>, c: Context<E>, deferred: Deferred, sent: Sent = deferred): Promise<void> {
+export async function finishDeferred<E extends Env>(built: Built<E>, c: Context<E>, answer: Answer, sent: Sent): Promise<void> {
+  const { deferred } = answer;
+  const ephemeral = deferred?.ephemeral ?? hasFlag(dataOf(answer), MessageFlags.Ephemeral);
+  // A raw deferral (`{ type: 5 }`) that Auto Defer already sent: the handler finishes it itself.
+  if (!deferred && sent.kind !== "deleted" && answer.response.type === deferralResponse({ kind: sent.kind, ephemeral }).type && (sent.ephemeral || !ephemeral)) return;
   try {
-    const [output, ephemeral] = unwrapEphemeral(await deferred.run());
-    if (ephemeral && !deferred.ephemeral) {
-      throw new ResponseError("Ephemerality is decided when deferring, as Discord fixes it then: c.defer(work, { ephemeral: true })");
-    }
-    if (isDeferred(output)) throw new ResponseError("Deferred work cannot defer again");
-    const body = await toMessageBody(output, { route: c[ROUTE] });
-    if (sent.kind === "update" && deferred.kind === "message") {
-      // c.defer from a click after Auto Defer acknowledged it as an update: the answer is a new message.
-      await c.client.followup(
-        deferred.ephemeral ? messageBody({ ...body.json, flags: ((body.json.flags as number | undefined) ?? 0) | MessageFlags.Ephemeral }, body.files) : body,
-      );
-    } else if (deferred.ephemeral && !sent.ephemeral && sent.kind === "message") {
-      c.log.warn({ msg: AUTO_DEFER_PUBLIC });
-      await c.client.deleteOriginal();
-      await c.client.followup(messageBody({ ...body.json, flags: ((body.json.flags as number | undefined) ?? 0) | MessageFlags.Ephemeral }, body.files));
-    } else await c.client.editOriginal(body);
+    const ready = deferred ? await runWork(c, deferred) : answer;
+    if (ready) await deliver(c, ready, ephemeral, sent);
   } catch (error) {
-    await reportFailure(built, c, error, sent);
+    await reportFailure(built, c, error, ephemeral, sent);
+  }
+}
+
+/** The answer a `c.defer` or `c.deferUpdate` ends with; undefined when a `deferUpdate` changes nothing. */
+async function runWork<E extends Env>(c: Context<E>, deferred: Deferred): Promise<Answer | undefined> {
+  const output = await deferred.run();
+  if (deferred.kind === "update") {
+    if (output === undefined) return undefined;
+    // Text and markup edit the clicked message; `c.reply(..)` and `c.ephemeral(..)` are new ones.
+    return toAnswer(typeof output === "string" || isNode(output) ? rerendered(output) : output, c.interaction, c.client.route);
+  }
+  const answer = await toAnswer(output, c.interaction, c.client.route);
+  if (answer.response.type === ResponseType.UpdateMessage) throw new ResponseError("c.defer ends in a new message; use c.deferUpdate to change the clicked one");
+  if (!deferred.ephemeral && hasFlag(dataOf(answer), MessageFlags.Ephemeral)) {
+    throw new ResponseError("Ephemerality is decided when deferring, as Discord fixes it then: c.defer(work, { ephemeral: true })");
+  }
+  return answer;
+}
+
+/**
+ * The one way an answer reaches the user once its Interaction was deferred. A private answer never
+ * goes where others can see it: when the loading reply is public, it is deleted first.
+ */
+async function deliver<E extends Env>(c: Context<E>, answer: Answer, ephemeral: boolean, sent: Sent): Promise<void> {
+  const { response, files } = answer;
+  const data = dataOf(answer);
+  switch (response.type) {
+    case ResponseType.ChannelMessageWithSource:
+      break;
+    case ResponseType.UpdateMessage:
+      await c.client.editOriginal(messageBody(data, files));
+      return;
+    case ResponseType.Modal:
+      throw new ResponseError("A modal cannot open once the Interaction was deferred: open it before other slow work, or set autoDefer: false");
+    case ResponseType.DeferredChannelMessageWithSource:
+    case ResponseType.DeferredMessageUpdate:
+      throw new ResponseError("Deferred work cannot defer again");
+    default:
+      throw new ResponseError(`A response of type ${response.type} cannot follow a deferral`);
+  }
+  const isPrivate = ephemeral || hasFlag(data, MessageFlags.Ephemeral);
+  const body = messageBody(isPrivate ? asEphemeral(data) : data, files);
+  if (sent.kind === "message") {
+    if (sent.ephemeral || !isPrivate) {
+      await c.client.editOriginal(body);
+      return;
+    }
+    if (!answer.failed) c.log.warn({ msg: 'A public Auto Defer was answered ephemerally; set autoDefer: "ephemeral" on the Command' });
+    // If this fails nothing private is sent: Discord turns a follow-up into an edit of the loading reply.
+    await c.client.deleteOriginal();
+    sent.kind = "deleted";
+  }
+  await c.client.followup(body);
+}
+
+/**
+ * The Error Renderer's output for an answer that failed after deferring. It replaces the loading
+ * reply; a click has none, so it is an ephemeral follow-up and the message keeps its state
+ * (composure-rs ADR 0006).
+ */
+async function reportFailure<E extends Env>(built: Built<E>, c: Context<E>, error: unknown, ephemeral: boolean, sent: Sent): Promise<void> {
+  const report = (answer: Answer) => deliver(c, answer, ephemeral || sent.kind !== "message", sent);
+  const failed = (reportError: unknown) => c.log.error({ msg: "Reporting failed deferred work failed", error: serializeError(reportError) });
+  try {
+    await report(await renderError(built, error, c, false));
+  } catch (reportError) {
+    failed(reportError);
+    // Discord refused the Error Renderer's output: the default message is always one it accepts.
+    if (reportError instanceof DiscordApiError && built.onError) await report(defaultError(error, false)).catch(failed);
   }
 }

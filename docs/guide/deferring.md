@@ -41,7 +41,7 @@ export const quiet = command({
 })
 ```
 
-Returning `c.ephemeral(..)` from work deferred publicly is an error.
+Returning `c.ephemeral(..)` or `<Message ephemeral>` from work deferred publicly is an error, and nothing private is sent.
 
 ## Updating a component's message
 
@@ -58,14 +58,18 @@ export const Refresh = () => (
 )
 ```
 
+`c.reply(..)` and `c.ephemeral(..)` from that work arrive as a new message and leave the clicked one alone. Return nothing to change nothing. Only a click, or a modal opened from one, has a message to update.
+
 ## When the work fails
 
 A failure is logged, and the [Error Renderer](./responses#errors) produces what the user sees:
 
-- After `c.defer`, that output replaces the loading message.
+- After `c.defer`, that output replaces the loading message. If it is ephemeral and the loading message is public, the loading message is deleted and the output sent privately.
 - After `c.deferUpdate`, it is sent as an ephemeral follow-up, so the component's message keeps its state.
 
-Background Work can reach Discord before the deferred reply is registered. The final edit retries briefly when Discord answers 404.
+Background Work can reach Discord before the deferred reply is registered. For the first few seconds of an Interaction, `c.client` sends edits, follow-ups and deletes of the original response again when Discord answers 404.
+
+On a platform without `waitUntil`, the work starts once Discord has the loading message.
 
 ## Auto Defer
 

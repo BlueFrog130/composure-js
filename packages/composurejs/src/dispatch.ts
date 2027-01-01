@@ -10,7 +10,7 @@ import type {
 import type { Built } from "./app.ts";
 import { FAIL, splitRoute } from "./codec.ts";
 import type { AnyCommand, Command, Group } from "./command.ts";
-import { type Context, ROUTE } from "./context.ts";
+import type { Context } from "./context.ts";
 import { type Interaction, type InteractionResponse, InteractionType, ResponseType } from "./discord.ts";
 import { GENERIC_ERROR_MESSAGE } from "./error-renderer.ts";
 import { InvalidOptionsError, UnknownCommandError } from "./errors.ts";
@@ -19,7 +19,7 @@ import { isNode } from "./jsx/node.ts";
 import { LIMITS } from "./jsx/render.ts";
 import { runChain } from "./middleware.ts";
 import { type Choice, OptionType, resolveOptions, resolveUser } from "./options.ts";
-import { Ephemeral, type Output, rerendered, unwrapReply } from "./response.ts";
+import { Ephemeral, type Output, rerendered, sourceMessage, unwrapReply } from "./response.ts";
 import type { Env } from "./types.ts";
 
 export const OUTDATED_MESSAGE = "This message is outdated.";
@@ -36,7 +36,7 @@ export function dispatch<E extends Env>(built: Built<E>, c: Context<E>): Promise
           throw new UnknownCommandError(interaction.data.name);
         });
       }
-      c[ROUTE] = entry.route;
+      c.client.route = entry.route;
       return runChain(entry.chain, c, () => invokeCommand(entry.command, c as Context<E, APIApplicationCommandInteraction>));
     }
     case InteractionType.ApplicationCommandAutocomplete: {
@@ -49,7 +49,7 @@ export function dispatch<E extends Env>(built: Built<E>, c: Context<E>): Promise
       // (ADR 0026); one that no longer exists gets the Fallback, never a shorter chain.
       const { route, customId } = splitRoute(interaction.data.custom_id);
       const entry = route === undefined ? undefined : built.routes.get(route);
-      if (entry) c[ROUTE] = entry.route;
+      if (entry) c.client.route = entry.route;
       return runChain(entry?.chain ?? built.middleware, c, async () => {
         const output = route !== undefined && !entry ? FAIL : await dispatchHandler(c, customId);
         if (output === FAIL) {
@@ -81,9 +81,7 @@ export interface CommandData {
 function rerender(output: Output, interaction: Interaction): Output {
   const [inner, reply] = unwrapReply(output);
   if (reply) return inner;
-  const fromMessage =
-    interaction.type === InteractionType.MessageComponent || (interaction.type === InteractionType.ModalSubmit && "message" in interaction && interaction.message !== undefined);
-  return fromMessage && (isNode(output) || output instanceof Promise) ? rerendered(output) : output;
+  return sourceMessage(interaction) && (isNode(output) || output instanceof Promise) ? rerendered(output) : output;
 }
 
 function invokeCommand<E extends Env>(command: AnyCommand<E>, c: Context<E, APIApplicationCommandInteraction>) {

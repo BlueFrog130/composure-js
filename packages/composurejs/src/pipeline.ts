@@ -1,16 +1,16 @@
 // The request pipeline every platform shares (ADR 0007). An entry only maps a platform call to it.
 import { type App, type Built, internals } from "./app.ts";
 import { prefixOf } from "./codec.ts";
-import { Context, ROUTE } from "./context.ts";
+import { Context } from "./context.ts";
 import type { Credentials } from "./credentials.ts";
-import { autoDeferOf, deliver, raceTimer, reportFailure, runDeferred, type Sent, TIMED_OUT } from "./defer.ts";
-import { type Interaction, type InteractionResponse, InteractionType, MessageFlags, ResponseType } from "./discord.ts";
+import { autoDeferOf, finishDeferred, raceTimer, TIMED_OUT } from "./defer.ts";
+import { type Interaction, InteractionType, ResponseType } from "./discord.ts";
 import { dispatch, NO_CHOICES } from "./dispatch.ts";
-import { GENERIC_ERROR_MESSAGE, renderError } from "./error-renderer.ts";
+import { defaultError, renderError } from "./error-renderer.ts";
 import { DiscordApiError } from "./errors.ts";
 import { decodeEvent, EventContext } from "./events.ts";
 import { type Logger, serializeError, withFields } from "./log.ts";
-import { type Answer, Ephemeral, toAnswer } from "./response.ts";
+import { type Answer, dataOf, deferralResponse, type Shown, sourceMessage, toAnswer } from "./response.ts";
 import type { RestOptions } from "./rest/client.ts";
 import { InteractionClient } from "./rest/interaction.ts";
 import type { Transport } from "./transport.ts";
@@ -48,65 +48,53 @@ export async function handleInteraction<E extends Env>(app: App<E>, request: Req
 
   const log = interaction.type === InteractionType.Ping ? built.logger : withFields(built.logger, logFields(interaction));
   const rest = restOptions(built, options, log);
-  const answering = answerInteraction(built, interaction, options, rest, log);
+  const client = new InteractionClient(interaction.application_id, interaction.id, interaction.token, rest);
+  const answering = answerInteraction(built, interaction, options, client, rest, log);
   const auto = autoDeferOf(built, interaction, options.receivedAt ?? Date.now());
   const first = auto ? await raceTimer(answering, auto.wait) : await answering;
-  if (first === TIMED_OUT) return autoDeferred(built, interaction, answering, auto!.sent, options, rest, log);
-  const { answer, c } = first;
-  const client = () => c?.client ?? new InteractionClient(interaction.application_id, interaction.id, interaction.token, rest);
+  const overdue = auto && first === TIMED_OUT ? auto.deferral : undefined;
+  if (overdue) log.debug({ msg: "Auto Defer", kind: overdue.kind });
+  // The handler may still be running: its answer is then delivered once it has one (ADR 0027).
+  const answer: Answer = overdue ? { response: deferralResponse(overdue), files: [] } : (first as Answered<E>).answer;
+  const deferral = overdue ?? answer.deferred;
+  noteAnswer(client, interaction, answer);
 
-  if (answer.files.length > 0) return sendThroughCallback(log, interaction, answer, client());
-  if (answer.deferred && c) {
-    const work = runDeferred(built, c, answer.deferred);
-    if (options.platform?.waitUntil) {
-      options.platform.waitUntil(work);
-      return Response.json(answer.response);
-    }
-    // No waitUntil (AWS Lambda, an untracked server): answer through the callback endpoint,
-    // finish the work, then answer the HTTP request with 202 (ADR 0007).
-    const sent = await sendThroughCallback(log, interaction, answer, client());
-    if (sent.status === 202) await work;
-    return sent;
+  if (!deferral) return answer.files.length > 0 ? sendThroughCallback(log, answer, client) : Response.json(answer.response);
+  const finish = async () => {
+    const { answer: ready, c } = await answering;
+    if (c) await finishDeferred(built, c, ready, { ...deferral });
+  };
+  if (options.platform?.waitUntil) {
+    options.platform.waitUntil(finish());
+    return Response.json(answer.response);
   }
-  return Response.json(answer.response);
+  // No waitUntil (AWS Lambda, an untracked server): answer through the callback endpoint, then
+  // finish the work, then answer the HTTP request with 202 (ADR 0007). Work whose loading reply
+  // never appeared is not started.
+  const sent = await sendThroughCallback(log, answer, client);
+  if (sent.status === 202) await finish();
+  return sent;
 }
 
-/**
- * The handler is still running past the threshold: answer with the deferral now, and deliver its
- * answer as Background Work once it has one (ADR 0027).
- */
-async function autoDeferred<E extends Env>(
-  built: Built<E>,
-  interaction: Interaction,
-  answering: Promise<{ answer: Answer; c?: Context<E> }>,
-  sent: Sent,
-  options: HandleOptions<E>,
-  rest: RestOptions,
-  log: Logger,
-): Promise<Response> {
-  const response: InteractionResponse =
-    sent.kind === "update"
-      ? { type: ResponseType.DeferredMessageUpdate }
-      : { type: ResponseType.DeferredChannelMessageWithSource, ...(sent.ephemeral && { data: { flags: MessageFlags.Ephemeral } }) };
-  log.debug({ msg: "Auto Defer", kind: sent.kind });
-  const work = (async () => {
-    const { answer, c } = await answering;
-    if (!c) return;
-    if (answer.deferred) return runDeferred(built, c, answer.deferred, sent);
-    try {
-      await deliver(c, answer, sent);
-    } catch (error) {
-      await reportFailure(built, c, error, sent);
+/** An Interaction's answer, and the Context it was made with. */
+interface Answered<E extends Env> {
+  answer: Answer;
+  c?: Context<E>;
+}
+
+/** Tells the Interaction Client what the original response shows, so later edits fit it. */
+function noteAnswer(client: InteractionClient, interaction: Interaction, answer: Answer): void {
+  switch (answer.response.type) {
+    case ResponseType.DeferredMessageUpdate:
+      return client.note(sourceMessage(interaction) ?? {});
+    case ResponseType.UpdateMessage: {
+      const shown = sourceMessage(interaction);
+      const data = dataOf(answer) as Shown;
+      return client.note({ ...shown, ...data, flags: (shown?.flags ?? 0) | (data.flags ?? 0) });
     }
-  })().catch((error: unknown) => log.error({ msg: "Answering after Auto Defer failed", error: serializeError(error) }));
-  if (options.platform?.waitUntil) {
-    options.platform.waitUntil(work);
-    return Response.json(response);
+    default:
+      return client.note(dataOf(answer) as Shown);
   }
-  const client = new InteractionClient(interaction.application_id, interaction.id, interaction.token, rest);
-  const answered = await sendThroughCallback(log, interaction, { response, files: [] }, client);
-  if (answered.status === 202) await work;
-  return answered;
 }
 
 function restOptions<E extends Env>(built: Built<E>, options: HandleOptions<E>, logger: Logger): RestOptions {
@@ -173,7 +161,7 @@ export async function handleEvent<E extends Env>(app: App<E>, request: Request, 
  * HTTP request with 202. If Discord rejects it, the Interaction is still unanswered, so the
  * HTTP response carries the generic error instead.
  */
-async function sendThroughCallback(log: Logger, interaction: Interaction, answer: Answer, client: InteractionClient): Promise<Response> {
+async function sendThroughCallback(log: Logger, answer: Answer, client: InteractionClient): Promise<Response> {
   try {
     await client.callback(answer.response, answer.files);
     return new Response(null, { status: 202 });
@@ -181,7 +169,7 @@ async function sendThroughCallback(log: Logger, interaction: Interaction, answer
     // DiscordApiError names the route template, never the URL: it holds the Interaction token.
     const detail = error instanceof DiscordApiError ? { status: error.status, code: error.code, route: error.route, errors: error.errors } : { error: serializeError(error) };
     log.error({ msg: "Answering through the callback endpoint failed", ...detail });
-    return Response.json((await toAnswer(Ephemeral(GENERIC_ERROR_MESSAGE), interaction.type)).response);
+    return Response.json(defaultError(error, true).response);
   }
 }
 
@@ -189,9 +177,10 @@ async function answerInteraction<E extends Env>(
   built: Built<E>,
   interaction: Interaction,
   options: HandleOptions<E>,
+  client: InteractionClient,
   rest: RestOptions,
   log: Logger,
-): Promise<{ answer: Answer; c?: Context<E> }> {
+): Promise<Answered<E>> {
   if (interaction.type === InteractionType.Ping) return { answer: { response: { type: ResponseType.Pong }, files: [] } };
 
   const c = new Context<E>({
@@ -201,18 +190,21 @@ async function answerInteraction<E extends Env>(
     platform: options.platform,
     logger: log,
     credentials: options.credentials,
+    client,
     rest,
   });
+  const isAutocomplete = interaction.type === InteractionType.ApplicationCommandAutocomplete;
   try {
-    return { answer: await toAnswer(await dispatch(built, c), interaction.type, c[ROUTE]), c };
+    const answer = await toAnswer(await dispatch(built, c), interaction, client.route);
+    if (!isAutocomplete || answer.response.type === ResponseType.ApplicationCommandAutocompleteResult) return { answer, c };
+    // Middleware that stops a Command answers its autocomplete too.
+    log.debug({ msg: "Autocomplete answered with something else than Choices; none shown" });
   } catch (error) {
-    if (interaction.type === InteractionType.ApplicationCommandAutocomplete) {
-      // A message is no answer to autocomplete; the user sees no suggestions.
-      log.error({ msg: "Autocomplete failed", error: serializeError(error) });
-      return { answer: { response: NO_CHOICES, files: [] }, c };
-    }
-    return { answer: await renderError(built, error, c), c };
+    if (!isAutocomplete) return { answer: await renderError(built, error, c), c };
+    log.error({ msg: "Autocomplete failed", error: serializeError(error) });
   }
+  // A message is no answer to autocomplete; the user sees no suggestions.
+  return { answer: { response: NO_CHOICES, files: [] }, c };
 }
 
 /**

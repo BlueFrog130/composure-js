@@ -5,7 +5,7 @@ import { ResponseError } from "../errors.ts";
 import type { JSX } from "../jsx-runtime.ts";
 import { isNode } from "../jsx/node.ts";
 import { renderMessage } from "../jsx/render.ts";
-import { type EphemeralOutput, unwrapEphemeral } from "../response.ts";
+import { asEphemeral, checkBody, type EphemeralOutput, hasFlag, type Json, textBody, unwrapEphemeral } from "../response.ts";
 import { attachmentsOf } from "../transport.ts";
 
 const BODY = Symbol("composurejs.messageBody");
@@ -25,29 +25,29 @@ export function messageBody(json: Record<string, unknown>, files: Upload[]): Mes
   return { [BODY]: true, json: files.length > 0 ? { ...json, attachments: attachmentsOf(files) } : { ...json }, files };
 }
 
+export interface MessageBodyOptions {
+  /** The message may be ephemeral: a follow-up, or an edit of an ephemeral message. */
+  ephemeral?: boolean;
+  /** The Owning Route its handlers are marked with (ADR 0026). */
+  route?: string | undefined;
+}
+
 /** Renders a MessageInput into a JSON body (plus files). */
-export async function toMessageBody(input: MessageInput<object>, { ephemeral = false, route }: { ephemeral?: boolean; route?: string | undefined } = {}): Promise<MessageBody> {
-  if (typeof input === "object" && input !== null && BODY in input) return input as MessageBody;
-  const [inner, isEphemeral] = unwrapEphemeral(input as never);
-  if (isEphemeral && !ephemeral) throw new ResponseError("Ephemeral only applies to interaction follow-ups");
-  let body: { json: Record<string, unknown>; files: Upload[] };
-  if (typeof inner === "string") {
-    if (inner === "") throw new ResponseError("Discord rejects empty messages");
-    body = { json: { content: inner }, files: [] };
-  } else if (inner instanceof Promise || isNode(inner)) {
-    const rendered = await renderMessage((await inner) as JSX.Element, { route });
-    body = { json: { ...rendered.data }, files: rendered.files };
-  } else if (typeof inner === "object" && inner !== null) {
-    if (Object.getOwnPropertySymbols(inner).length > 0) throw new ResponseError("Update and deferrals only answer Interactions; send a message, View or body");
-    const json = { ...(inner as unknown as Record<string, unknown>) };
-    if (((json.flags as number | undefined) ?? 0) & MessageFlags.IsComponentsV2 && (json.content || (json.embeds as unknown[] | undefined)?.length)) {
-      throw new ResponseError("A Components V2 message (IS_COMPONENTS_V2) cannot carry content or embeds");
-    }
-    body = { json, files: [] };
-  } else {
-    throw new ResponseError(`Cannot send ${typeof inner} as a message`);
-  }
-  if (isEphemeral) body.json.flags = ((body.json.flags as number | undefined) ?? 0) | MessageFlags.Ephemeral;
-  if (body.files.length > 0) body.json.attachments = attachmentsOf(body.files);
-  return { [BODY]: true, ...body };
+export async function toMessageBody(input: MessageInput<object>, options: MessageBodyOptions = {}): Promise<MessageBody> {
+  const body = typeof input === "object" && input !== null && BODY in input ? (input as MessageBody) : await renderBody(input, options.route);
+  // Anywhere else Discord drops the flag, and everyone would see it.
+  if (!options.ephemeral && hasFlag(body.json, MessageFlags.Ephemeral)) throw new ResponseError("Ephemeral only applies to interaction follow-ups");
+  return body;
+}
+
+async function renderBody(input: MessageInput<object>, route: string | undefined): Promise<MessageBody> {
+  const [inner, ephemeral] = unwrapEphemeral(input as never);
+  let json: object;
+  let files: Upload[] = [];
+  if (typeof inner === "string") json = textBody(inner);
+  else if (inner instanceof Promise || isNode(inner)) ({ data: json, files } = await renderMessage((await inner) as JSX.Element, { route }));
+  else if (typeof inner !== "object" || inner === null) throw new ResponseError(`Cannot send ${typeof inner} as a message`);
+  else if (Object.getOwnPropertySymbols(inner).length > 0) throw new ResponseError("Update and deferrals only answer Interactions");
+  else json = checkBody(inner);
+  return messageBody((ephemeral ? asEphemeral(json as Json) : json) as Json, files);
 }

@@ -30,7 +30,7 @@ export const secret = command({
 
 | Return | Discord shows |
 |---|---|
-| a string | a message with that text |
+| a string | a message with that text, up to 2000 characters |
 | JSX (`<Container>..</Container>`) | a Components V2 message, checked against [Discord's limits](./components#limits) |
 | `c.ephemeral(x)` / `Ephemeral(x)` | `x`, visible only to the user who invoked it |
 | a `<Modal>` | the modal, opened |
@@ -90,4 +90,4 @@ export const app = new App().onError((error, c) =>
 )
 ```
 
-Its output is always ephemeral. At most one App in a tree may set `onError`.
+Its output is always ephemeral, except when it replaces the loading message of a public `c.defer`. If it throws, or returns something Discord would reject, the user sees the default message. At most one App in a tree may set `onError`.

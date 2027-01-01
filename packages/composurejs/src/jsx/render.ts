@@ -13,6 +13,7 @@ import { type Child, type ElementNode, isNode } from "./node.ts";
 /** Discord's limits, checked before it sees a message. */
 export const LIMITS = {
   components: 40,
+  contentLength: 2000,
   textLength: 4000,
   rowButtons: 5,
   selectOptions: 25,

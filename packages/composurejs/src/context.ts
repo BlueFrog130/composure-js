@@ -4,12 +4,9 @@ import type { Credentials } from "./credentials.ts";
 import { CredentialsError } from "./errors.ts";
 import { deferredOutput, type DeferredOutput, Ephemeral, type EphemeralOutput, type Output, Reply } from "./response.ts";
 import { BotClient, type RestOptions } from "./rest/client.ts";
-import { InteractionClient } from "./rest/interaction.ts";
+import type { InteractionClient } from "./rest/interaction.ts";
 import { hasPermissions } from "./permissions.ts";
 import type { BindingsOf, DataOf, Env, MaybePromise, Platform, VariablesOf } from "./types.ts";
-
-/** @internal Where the Owning Route of an Interaction is kept on its Context (ADR 0026). */
-export const ROUTE: unique symbol = Symbol("composurejs.route");
 
 export interface ContextInit<E extends Env, I extends Interaction> {
   interaction: I;
@@ -18,6 +15,7 @@ export interface ContextInit<E extends Env, I extends Interaction> {
   platform: Platform | undefined;
   logger: Logger;
   credentials: Credentials;
+  client: InteractionClient;
   rest: RestOptions;
 }
 
@@ -34,14 +32,13 @@ export class Context<E extends Env = Env, I extends Interaction = Interaction> {
    * on every entry: `c.log.info({ msg: "Role granted", roleId })`.
    */
   readonly log: Logger;
+  /** REST authorized by this Interaction's token: follow-ups and the original response. */
+  readonly client: InteractionClient;
   readonly #platform: Platform | undefined;
   readonly #vars: Record<string, unknown> = {};
   readonly #credentials: Credentials;
   readonly #rest: RestOptions;
-  #client: InteractionClient | undefined;
   #bot: BotClient | undefined;
-  /** @internal The Owning Route: set by dispatch before middleware runs. */
-  [ROUTE]: string | undefined;
 
   constructor(init: ContextInit<E, I>) {
     this.interaction = init.interaction;
@@ -49,21 +46,16 @@ export class Context<E extends Env = Env, I extends Interaction = Interaction> {
     this.data = init.data;
     this.#platform = init.platform;
     this.log = init.logger;
+    this.client = init.client;
     this.#credentials = init.credentials;
     this.#rest = init.rest;
-  }
-
-  /** REST authorized by this Interaction's token: follow-ups and the original response. */
-  get client(): InteractionClient {
-    const { application_id, id, token } = this.interaction;
-    return (this.#client ??= new InteractionClient(application_id, id, token, { ...this.#rest, route: this[ROUTE] }));
   }
 
   /** REST authorized by the bot token, for the Endpoints in `composurejs/rest`. Throws when the Credentials have none. */
   get bot(): BotClient {
     const { token } = this.#credentials;
     if (!token) throw new CredentialsError("c.bot needs a bot token: set DISCORD_TOKEN (or Credentials.token)");
-    return (this.#bot ??= new BotClient(token, { ...this.#rest, route: this[ROUTE] }));
+    return (this.#bot ??= new BotClient(token, { ...this.#rest, route: this.client.route }));
   }
 
   /**
@@ -75,8 +67,12 @@ export class Context<E extends Env = Env, I extends Interaction = Interaction> {
     return deferredOutput({ kind: "message", ephemeral: options.ephemeral ?? false, run: async () => work(this) });
   }
 
-  /** For a component: acknowledges without changing its message, then edits that message with `work`'s result. */
-  deferUpdate(work: (c: this) => MaybePromise<Output>): DeferredOutput {
+  /**
+   * For a component: acknowledges without changing its message, then edits that message with
+   * `work`'s result. `c.reply(..)` and `c.ephemeral(..)` from `work` go out as a new message, and
+   * returning nothing leaves everything as it is.
+   */
+  deferUpdate(work: (c: this) => MaybePromise<Output | void>): DeferredOutput {
     return deferredOutput({ kind: "update", ephemeral: false, run: async () => work(this) });
   }
 

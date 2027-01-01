@@ -189,7 +189,9 @@ export class TestResponse {
   }
 
   #message(): Json {
-    return { components: this.components, flags: this.flags };
+    // An update cannot change whether a message is ephemeral, and leaves the flag out.
+    const before = this.type === 7 ? (this.interaction as { message?: { flags?: number } } | undefined)?.message?.flags : undefined;
+    return { components: this.components, flags: this.flags | ((before ?? 0) & MessageFlags.Ephemeral) };
   }
 
   /** The component with this `custom_id`, if any. */
