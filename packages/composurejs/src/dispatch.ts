@@ -6,10 +6,12 @@ import type {
   APIApplicationCommandInteraction,
   APIInteractionDataResolved,
   APIMessage,
+  APIMessageComponentInteraction,
+  APIModalSubmitInteraction,
 } from "discord-api-types/v10";
 import type { Built } from "./app.ts";
-import { FAIL, splitRoute } from "./codec.ts";
-import type { AnyCommand, Command, Group } from "./command.ts";
+import { FAIL, markRoute, splitRoute, unmarkRoute } from "./codec.ts";
+import type { AnyCommand, AutoDeferSetting, Command, Group } from "./command.ts";
 import type { Context } from "./context.ts";
 import { type Interaction, type InteractionResponse, InteractionType, ResponseType } from "./discord.ts";
 import { GENERIC_ERROR_MESSAGE } from "./error-renderer.ts";
@@ -36,7 +38,7 @@ export function dispatch<E extends Env>(built: Built<E>, c: Context<E>): Promise
           throw new UnknownCommandError(interaction.data.name);
         });
       }
-      c.client.route = entry.route;
+      c.client.route = markRoute(entry.route, leafOf(entry.command, interaction.data as CommandData)?.autoDefer);
       return runChain(entry.chain, c, () => invokeCommand(entry.command, c as Context<E, APIApplicationCommandInteraction>));
     }
     case InteractionType.ApplicationCommandAutocomplete: {
@@ -47,9 +49,8 @@ export function dispatch<E extends Env>(built: Built<E>, c: Context<E>): Promise
     case InteractionType.ModalSubmit: {
       // A click runs the middleware of the Command that rendered the handler, its Owning Route
       // (ADR 0026); one that no longer exists gets the Fallback, never a shorter chain.
-      const { route, customId } = splitRoute(interaction.data.custom_id);
-      const entry = route === undefined ? undefined : built.routes.get(route);
-      if (entry) c.client.route = entry.route;
+      const { route, entry, customId } = ownerOf(built, interaction);
+      if (entry) c.client.route = route;
       return runChain(entry?.chain ?? built.middleware, c, async () => {
         const output = route !== undefined && !entry ? FAIL : await dispatchHandler(c, customId);
         if (output === FAIL) {
@@ -65,6 +66,14 @@ export function dispatch<E extends Env>(built: Built<E>, c: Context<E>): Promise
       c.log.warn({ msg: "Unknown interaction type" });
       return runChain(built.middleware, c, () => Ephemeral(GENERIC_ERROR_MESSAGE));
   }
+}
+
+/** The Owning Route a handler's `custom_id` names, the Command it belongs to if that still exists, and its Auto Defer setting. */
+export function ownerOf<E extends Env>(built: Built<E>, interaction: APIMessageComponentInteraction | APIModalSubmitInteraction) {
+  const { route, customId } = splitRoute((interaction.data as { custom_id?: string } | undefined)?.custom_id ?? "");
+  const [key, autoDefer] = unmarkRoute(route ?? "");
+  const entry = built.routes.get(key);
+  return { route, entry, customId, autoDefer: autoDefer ?? entry?.command.autoDefer };
 }
 
 /** Command data of any command type, read field by field. */
@@ -111,16 +120,26 @@ function invokeCommand<E extends Env>(command: AnyCommand<E>, c: Context<E, APIA
 interface Leaf<E extends Env> {
   leaf: Command<E>;
   options: APIApplicationCommandInteractionDataBasicOption[] | undefined;
+  /** The setting nearest to the subcommand, its own or a nested Group's; the top-level Command's is not one. */
+  autoDefer?: AutoDeferSetting | undefined;
+}
+
+/** The subcommand a Group's Interaction addresses, if it is one. */
+export function leafOf<E extends Env>(command: AnyCommand<E> | undefined, data: CommandData | undefined): Leaf<E> | undefined {
+  return command?.kind === "group" ? findLeaf(command, data?.options) : undefined;
 }
 
 /** The Command a Group's Interaction addresses, with that Command's raw Options. */
-export function findLeaf<E extends Env>(command: Command<E> | Group<E>, options: APIApplicationCommandInteractionDataOption[] | undefined): Leaf<E> | undefined {
+function findLeaf<E extends Env>(command: Command<E> | Group<E>, options: APIApplicationCommandInteractionDataOption[] | undefined): Leaf<E> | undefined {
   if (command.kind === "command") return { leaf: command, options: options as APIApplicationCommandInteractionDataBasicOption[] | undefined };
   const first = options?.[0];
   const sub = first && command.subcommands.find((s) => s.name === first.name);
   if (!first || !sub) return undefined;
-  if (first.type === OptionType.SubcommandGroup && sub.kind === "group") return findLeaf(sub, first.options);
-  if (first.type === OptionType.Subcommand && sub.kind === "command") return { leaf: sub, options: first.options };
+  if (first.type === OptionType.SubcommandGroup && sub.kind === "group") {
+    const found = findLeaf(sub, first.options);
+    return found && { ...found, autoDefer: found.autoDefer ?? sub.autoDefer };
+  }
+  if (first.type === OptionType.Subcommand && sub.kind === "command") return { leaf: sub, options: first.options, autoDefer: sub.autoDefer };
   return undefined;
 }
 

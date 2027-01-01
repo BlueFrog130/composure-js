@@ -1,10 +1,9 @@
 // Auto Defer (ADR 0027), and delivering an answer once its Interaction has been deferred (ADR 0007).
 import type { Built } from "./app.ts";
-import { splitRoute } from "./codec.ts";
 import type { AutoDeferSetting } from "./command.ts";
 import type { Context } from "./context.ts";
 import { type Interaction, InteractionType, MessageFlags, ResponseType } from "./discord.ts";
-import { type CommandData, findLeaf } from "./dispatch.ts";
+import { type CommandData, leafOf, ownerOf } from "./dispatch.ts";
 import { defaultError, renderError } from "./error-renderer.ts";
 import { DiscordApiError, ResponseError } from "./errors.ts";
 import { isNode } from "./jsx/node.ts";
@@ -42,16 +41,16 @@ export function autoDeferOf<E extends Env>(built: Built<E>, interaction: Interac
   let kind: Deferral["kind"];
   switch (interaction.type) {
     case InteractionType.ApplicationCommand: {
-      const command = built.commands.get(`${interaction.data.type}:${interaction.data.name}`)?.command;
-      const leaf = command?.kind === "group" ? findLeaf(command, (interaction.data as CommandData).options)?.leaf : undefined;
-      setting = leaf?.autoDefer ?? command?.autoDefer;
+      // Read with care, as everything before dispatch: what Discord sends may not match the types.
+      const data = interaction.data as typeof interaction.data | undefined;
+      const command = built.commands.get(`${data?.type}:${data?.name}`)?.command;
+      setting = leafOf(command, data as CommandData)?.autoDefer ?? command?.autoDefer;
       kind = "message";
       break;
     }
     case InteractionType.MessageComponent:
     case InteractionType.ModalSubmit: {
-      const { route } = splitRoute(interaction.data.custom_id);
-      setting = route === undefined ? undefined : built.routes.get(route)?.command.autoDefer;
+      setting = ownerOf(built, interaction).autoDefer;
       kind = sourceMessage(interaction) ? "update" : "message";
       break;
     }
