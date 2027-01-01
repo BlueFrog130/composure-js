@@ -101,12 +101,16 @@ export async function repoint(options: RepointOptions): Promise<void> {
   info(`Dev Application ${me.id} → ${endpoint} (${elapsed(since)})`);
 }
 
-/** One unsigned POST: the status, else the network error's code. Pinned to `address` when given. */
+/**
+ * One POST with a false signature, so the App has to load its public key to refuse it (without one
+ * it answers 500, not 401): the status, else the network error's code. Pinned to `address` when given.
+ */
 function probe(endpoint: string, address: string | undefined, signal: AbortSignal): Promise<number | string> {
   return new Promise((resolve) => {
     const url = new URL(endpoint);
     const send = url.protocol === "https:" ? httpsRequest : httpRequest;
-    const req = send(url, { method: "POST", headers: { "content-type": "application/json" }, timeout: 5000, signal, ...(address && { lookup: pinned(address) }) }, (res) => {
+    const headers = { "content-type": "application/json", "x-signature-ed25519": "0".repeat(128), "x-signature-timestamp": String(Math.floor(Date.now() / 1000)) };
+    const req = send(url, { method: "POST", headers, timeout: 5000, signal, ...(address && { lookup: pinned(address) }) }, (res) => {
       res.resume();
       resolve(res.statusCode ?? 0);
     });
