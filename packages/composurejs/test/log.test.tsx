@@ -55,6 +55,19 @@ describe("createLogger", () => {
     expect(rest.some((l) => l.startsWith("Caused by: Error: root"))).toBe(true);
   });
 
+  test("pretty: control characters are escaped, so a value cannot add a line or drive the terminal", () => {
+    const info = spy("info");
+    createLogger({ format: "pretty" }).info({
+      msg: "joined\nERROR forged",
+      user: "\x1b[31mred",
+      note: "a\u009b2J b\x7f",
+      "k\r": 1,
+      error: Object.assign(new Error("bo\x1b[2Jom"), { stack: "Error: bo\x1b[2Jom\n\tat x" }),
+    });
+    const text = info.mock.calls[0]![0] as string;
+    expect(text).toBe(String.raw`INFO  joined\u000aERROR forged user=\u001b[31mred note="a\u009b2J b\u007f" k\u000d=1` + "\n" + String.raw`Error: bo\u001b[2Jom` + "\n\tat x");
+  });
+
   test("never throws: a field JSON cannot hold is logged as the object", () => {
     const info = spy("info");
     const cyclic: Record<string, unknown> = {};
