@@ -1,6 +1,6 @@
 // `/feedback`: a modal whose submission is posted to the maintainers' channel, answered with a link
 // that opens the same report as a prefilled GitHub issue (no GitHub write access needed).
-import { Button, defineChoices, Label, Modal, type ModalContext, RadioGroup, Row, Text, TextInput } from "composurejs";
+import { Button, defineChoices, Label, Message, Modal, type ModalContext, RadioGroup, Row, Text, TextInput } from "composurejs";
 import { createMessage } from "composurejs/rest";
 import { type BotEnv, command, EVERYWHERE, repoUrl } from "./env.ts";
 import * as ui from "./ui.tsx";
@@ -43,10 +43,13 @@ async function send(c: ModalContext<BotEnv>, { kind, title, details }: Submitted
   await createMessage(
     c.bot,
     config.feedbackChannel,
-    <Tone title={heading}>
-      <Text>{details}</Text>
-      <Text>{from}</Text>
-    </Tone>,
+    // Anyone can write this text: it pings nobody
+    <Message allowedMentions={{ parse: [] }}>
+      <Tone title={heading}>
+        <Text>{details}</Text>
+        <Text>{from}</Text>
+      </Tone>
+    </Message>,
   );
   return c.ephemeral(
     <ui.Success title="Thanks!">

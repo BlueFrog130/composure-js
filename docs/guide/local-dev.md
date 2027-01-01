@@ -51,15 +51,16 @@ Without `dev` none of this runs: the plugin only compiles handlers, and `vite de
 
 | `dev.` | | Unset |
 |---|---|---|
-| `application` | Your Dev Application's id (General Information → Application ID). The only application whose endpoint is ever changed, and only when `DISCORD_TOKEN` is its token. | The tunnel opens and the URL to paste into the Developer Portal is printed. |
+| `application` | Your Dev Application's id (General Information → Application ID). The only application whose endpoint and Commands are ever changed, and only when `DISCORD_TOKEN` is its token. | The tunnel opens and the URL to paste into the Developer Portal is printed; Commands are synced to the token's application. |
 | `guild` | The test server Commands are synced to (Developer Mode → right-click the server → Copy Server ID). | No dev Sync. |
 | `tunnel` | Which [Tunnel](#tunnels) to open. | `"quick"` |
+| `eventsPath` | The App's `eventsPath`, if it sets one: the [tunnel](#what-the-tunnel-exposes) lets POSTs to it through. | `/events` |
 | `transport` | Tests only: where REST requests to Discord go. | Discord. |
 
 Neither id is a secret: commit them, so everyone on the project develops against the same application. Each setting has only this one name. Nothing in `dev` is read from the environment.
 
 ::: warning Use a separate Dev Application
-Create an application for development and keep it apart from the one you deploy. The endpoint is only changed when `dev.application` is the token's application, so a production token in your env, or a typo, never repoints production: the URL to set by hand is printed instead.
+Create an application for development and keep it apart from the one you deploy. The endpoint is only changed when `dev.application` is the token's application, so a production token in your env, or a typo, never repoints production or syncs to it: the URL to set by hand is printed instead.
 :::
 
 If each developer has their own Dev Application, read the ids in the config yourself with Vite's `loadEnv`:
@@ -87,6 +88,16 @@ export default defineConfig(({ mode }) => {
 | `false` | No tunnel, and no repointing. Commands are still synced. | |
 
 Vite's host check (`server.allowedHosts`) blocks requests whose `Host` it doesn't know, which guards the dev server against DNS rebinding. The plugin allows exactly the tunnel's host and nothing more.
+
+### What the tunnel exposes
+
+The URL is public, and `vite dev` serves your source code, other files of the project, and on Workers a local explorer of your data. So while a tunnel is set, a request from outside your machine gets only what Discord needs: a POST to `/interactions` or to the events path. Anything else gets a 404, and WebSockets are dropped. If your App sets `eventsPath`, set `dev.eventsPath` to the same path.
+
+Your own browser on `localhost` or `127.0.0.1` sees all of `vite dev`, with HMR. A request counts as outside when its `Host` is anything else, including your machine's address on the local network, or when it carries a header a proxy adds (`X-Forwarded-For`, `CF-Connecting-IP`, ...), since some tunnels send `Host: localhost`.
+
+::: warning Don't use a raw TCP tunnel
+A tunnel that forwards bare TCP connections, such as `ngrok tcp` or `ssh -R` without an HTTP proxy in front, adds no header, and anyone can send `Host: localhost` through it. Those requests look like your own browser's. Use an HTTP tunnel, as the quick and named tunnels are.
+:::
 
 ### cloudflared
 

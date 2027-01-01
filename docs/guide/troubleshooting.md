@@ -101,6 +101,14 @@ The quick tunnel connected, but its hostname was never published, or the nameser
 
 The tunnel is up, but the App didn't answer through it. `HTTP 403`: Vite's host check blocked the tunnel's host; with a tunnel function, add its host to `server.allowedHosts`. `HTTP 404`: nothing serves the App: add `server()` (Node, Bun) or `cloudflare()` (Workers) next to `composure()`. `HTTP 500`: the App failed to load or has no `DISCORD_PUBLIC_KEY` (check `.env.local`, and the terminal for the error). `HTTP 530`: Cloudflare cannot route the hostname to a running tunnel. `ECONNREFUSED`, `ETIMEDOUT`: the tunnel's address can't be reached from here.
 
+### `refused a POST through the tunnel: only /interactions and /events are served there.`
+
+Logged once. If it was Discord's, its URL has another path: set `dev.eventsPath` to the App's `eventsPath`, and end the Interactions Endpoint URL with `/interactions`. Otherwise it was a stranger's, and there is nothing to do ([What the tunnel exposes](./local-dev#what-the-tunnel-exposes)).
+
+### `Not Found: outside this machine, vite dev answers only Discord's endpoints.`
+
+You opened `vite dev` at an address other than `localhost`, such as your machine's on the local network, or through a proxy. Open it on `localhost`, or set `dev.tunnel: false` while you need that.
+
 ### `rate limited; retrying in <n>s`
 
 Discord's rate limit on editing the application, usually after several restarts in a row. The plugin waits it out; nothing to do.
@@ -113,7 +121,7 @@ Discord's PING was rejected because the App verifies with another application's 
 
 If the retry fails too: `repoint failed: ... The endpoint must answer Discord's signed PING`.
 
-The key matches, but Discord could not reach the App or its PING got no valid answer. Check that requests through the tunnel reach this server: open the URL in a browser. On Workers (`cloudflare()`) the App answers `Method Not Allowed`; on Node or Bun (`server()`) only POSTs reach the App, so Vite answers `Cannot GET /interactions`. Either means the tunnel reaches `vite dev`; a Cloudflare error page or no answer means it doesn't. Then check that nothing in front of the App changes the request.
+The key matches, but Discord could not reach the App or its PING got no valid answer. Check that requests through the tunnel reach this server: open the URL in a browser. `Not Found: outside this machine, vite dev answers only Discord's endpoints.` means the tunnel reaches `vite dev`; a Cloudflare error page or no answer means it doesn't. Then check that nothing in front of the App changes the request.
 
 ### `repoint failed: reading the token's application: ...`
 
@@ -126,6 +134,14 @@ A warning: a token in `.env` (often production's, from before `.env.production.l
 ### `DISCORD_TOKEN comes from .env.local, the Dev Application's`
 
 A warning from `composure sync`: in production mode, neither the environment nor `.env.production.local` sets `DISCORD_TOKEN`, so the sync goes to the Dev Application. Put production's token in `.env.production.local`, or pass `--mode development` if the Dev Application is what you meant.
+
+### `The Vite config could not be loaded, so its resolve, define and composure({ app }) are not used`
+
+A warning from `composure sync`, which reads those from your Vite config; the message ends with what the config threw. Sync goes on without them, which is fine unless your App uses an alias, a `define` or its own `app` path.
+
+### `dev.application (..) is not the token's application (..); not syncing its Commands.`
+
+`DISCORD_TOKEN` in `.env.local` belongs to another application than `dev.application`, often production. Use the Dev Application's token, then restart `vite dev`.
 
 ### `dev Sync needs DISCORD_TOKEN (in .env.local).`, `dev Sync failed: ...`
 

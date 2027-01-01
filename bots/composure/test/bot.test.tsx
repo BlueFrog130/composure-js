@@ -279,6 +279,8 @@ test("/feedback reaches the maintainers", async () => {
   const json = report.json as Json;
   expect(JSON.stringify(json)).toContain("### [Bug] Crash on start");
   expect(JSON.stringify(json)).toContain(`<@${testUser.id}>`);
+  // Whatever the user typed (@everyone, a role) pings nobody in the maintainers' channel
+  expect(json.allowed_mentions).toEqual({ parse: [] });
   // Components V2 in the error tone: bugs stand out
   expect([json.flags, json.components[0].accent_color]).toEqual([COMPONENTS_V2, ERROR]);
 });
@@ -303,6 +305,7 @@ test("installs are logged, and server installers welcomed", async () => {
   expect(JSON.stringify(log)).toContain("### Added to a server");
   expect(JSON.stringify(log)).toContain("**Rustaceans**");
   expect([log.flags, log.components[0].accent_color]).toEqual([COMPONENTS_V2, SECONDARY]);
+  expect(log.allowed_mentions).toEqual({ parse: [] });
   expect(JSON.stringify(res.requests[2]!.json)).toContain("/notify setup");
 
   // User installs are only logged
