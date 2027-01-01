@@ -206,6 +206,14 @@ describe("rate limits", () => {
     expect(await sending).toBeInstanceOf(RequestTimeoutError);
   });
 
+  test("a body that breaks off is a TransportError, and gives its slot back", async () => {
+    let n = 0;
+    const broken = () => new Response(new ReadableStream({ start: (c) => c.error(new TypeError("terminated")) }));
+    const bot = client(async () => (n++ === 0 ? broken() : Response.json({ id: "2" })));
+    await expect(createMessage(bot, "1", "x")).rejects.toMatchObject({ name: "TransportError", message: "POST /channels/{channel_id}/messages: TypeError: terminated" });
+    await expect(createMessage(bot, "1", "x")).resolves.toEqual({ id: "2" });
+  });
+
   test("many short-lived buckets cost no more than a few", async () => {
     const discord = new Discord(5, 1000, () => 0);
     const bot = client(discord.fetch);
