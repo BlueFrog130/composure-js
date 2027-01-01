@@ -3,7 +3,7 @@
 // authoritative nameservers; nothing looks the hostname up recursively before that (ADR 0031).
 import { type ChildProcess, spawn } from "node:child_process";
 import { afterEach, describe, expect, test } from "vitest";
-import type { SpawnCloudflared } from "../src/cloudflared.ts";
+import type { SpawnCloudflared } from "../src/cloudflared-process.ts";
 import { type QuickTunnelDns, startQuickTunnel } from "../src/quick-tunnel.ts";
 import { StageError } from "../src/stage.ts";
 
@@ -148,7 +148,7 @@ describe("quick tunnel", { timeout: 15_000 }, () => {
     const failure = await opening.catch((error: unknown) => error);
     expect(failure).toBeInstanceOf(StageError);
     expect((failure as StageError).stage).toBe("tunnel");
-    expect((failure as StageError).message).toBe("cloudflared exited (3) before connecting: ERR failed to request quick Tunnel: 429 Too Many Requests");
+    expect((failure as StageError).message).toBe("cloudflared exited (3) before connecting the quick tunnel: ERR failed to request quick Tunnel: 429 Too Many Requests");
   });
 
   test("cloudflared not installed says so", async () => {
@@ -168,6 +168,6 @@ describe("quick tunnel", { timeout: 15_000 }, () => {
     await opening;
     tell(spawned[0]!.child, "exit");
     for (let i = 0; i < 40 && warnings.length === 0; i++) await tick(25);
-    expect(warnings).toEqual(["cloudflared exited (3); the quick tunnel is down"]);
+    expect(warnings).toEqual(["cloudflared exited (3); the quick tunnel is down: INF Registered tunnel connection connIndex=0 location=ams01 protocol=quic"]);
   });
 });
