@@ -1,6 +1,6 @@
 // Webhook Events: every install is logged to the maintainers' log channel, and whoever adds the bot
 // to a server gets a DM on setting up announcements.
-import { Button, type EventContext, Row, Text, type WebhookEvent } from "composurejs";
+import { Button, type EventContext, Message, Row, Text, type WebhookEvent } from "composurejs";
 import { createDM, createMessage } from "composurejs/rest";
 import type { BotEnv } from "./env.ts";
 import * as ui from "./ui.tsx";
@@ -28,7 +28,8 @@ export async function onEvent(c: EventContext<BotEnv>, event: WebhookEvent) {
       </ui.Secondary>
     ) : undefined;
   if (!log) return;
-  await createMessage(c.bot, c.data.config.logChannel, log);
+  // The server's name is anyone's text: it pings nobody
+  await createMessage(c.bot, c.data.config.logChannel, <Message allowedMentions={{ parse: [] }}>{log}</Message>);
   console.info({ msg: "logged install", userId: user.id });
 
   if (integration_type !== GUILD_INSTALL || !guild) return;
