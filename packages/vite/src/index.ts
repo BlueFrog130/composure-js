@@ -2,6 +2,7 @@ import { resolve } from "node:path";
 import { checkPlacement } from "composurejs/placement";
 import type { Plugin } from "vite";
 import { findApp, PLUGIN_NAME } from "./app-module.ts";
+import { isRuntimeGlobal } from "./captures.ts";
 import { type DevOptions, setupDevLoop } from "./dev.ts";
 import { describeBreaks, describeMoves, diffLock, type HandlerLock, inCi, LOCK_FILE, type LockDiff, lockOf, readLock, writeLock } from "./lock.ts";
 import { HandlerTransformError, lineColumn, loadModule, parseModule, relativePath, type ShippedHandler, transformHandlers } from "./transform.ts";
@@ -55,6 +56,14 @@ export default function composure(options: ComposureOptions = {}): Plugin<Compos
   // Per environment, the handlers each module id ships (a module transformed again replaces its own).
   const shipped = new Map<string, Map<string, ShippedHandler[]>>();
   const devWarned = new Set<string>();
+  // Names a handler may read that no module declares: `define`'s, and under Vitest the test's own globals.
+  const defined = new Set<string>();
+  const isGlobal = (name: string) => defined.has(name) || !!process.env.VITEST || isRuntimeGlobal(name);
+  // `vite build` prints only the message, so it carries the position (`vite dev` adds a frame).
+  const at = (code: string, file: string, pos: number, message: string) => {
+    const { line, column } = lineColumn(code, pos);
+    return `${relativePath(file, root)}:${line}:${column}: ${message}`;
+  };
   return {
     name: PLUGIN_NAME,
     // Before Oxc compiles TS and JSX, so hoisted handlers are copied as written.
@@ -79,6 +88,9 @@ export default function composure(options: ComposureOptions = {}): Plugin<Compos
       root = config.root;
       command = config.command;
       lockFile = resolve(root, LOCK_FILE);
+      for (const define of [config.define, ...Object.values(config.environments ?? {}).map((env) => env.define)]) {
+        for (const name of Object.keys(define ?? {})) defined.add(name.split(".")[0]!);
+      }
       appFile = findApp(root, options.app);
     },
 
@@ -108,17 +120,15 @@ export default function composure(options: ComposureOptions = {}): Plugin<Compos
         const problems = program ? checkPlacement(program, { file, load }) : [];
         // vite dev: an edit to a module a function component came from checks this one again.
         for (const path of followed) this.addWatchFile(path);
-        // `vite build` prints only the message, so it carries the position (`vite dev` adds a frame).
         for (const { message, node } of problems) {
-          const { line, column } = lineColumn(code, node.start);
-          this.warn({ message: `${relativePath(file, root)}:${line}:${column}: ${message}`, pos: node.start });
+          this.warn({ message: at(code, file, node.start, message), pos: node.start });
         }
       }
       let result: ReturnType<typeof transformHandlers>;
       try {
-        result = transformHandlers(code, file, { ...(root !== undefined && { root }), ...(handlerLock && { locked: () => readLock(lockFile) }) }, parse);
+        result = transformHandlers(code, file, { isGlobal, ...(root !== undefined && { root }), ...(handlerLock && { locked: () => readLock(lockFile) }) }, parse);
       } catch (error) {
-        if (error instanceof HandlerTransformError) this.error({ message: error.message, pos: error.pos });
+        if (error instanceof HandlerTransformError) this.error({ message: at(code, file, error.pos, error.message), pos: error.pos });
         throw error;
       }
       if (handlerLock) {

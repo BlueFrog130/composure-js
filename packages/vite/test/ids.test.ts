@@ -9,7 +9,7 @@ import { transformHandlers } from "../src/transform.ts";
 
 /** `id where [captures]` of each handler the module ships. */
 const shipped = (code: string, file = "src/views.tsx") =>
-  (transformHandlers(code, `/bot/${file}`, { root: "/bot" })?.handlers ?? []).map((h) => `${h.id} ${h.where} [${h.captures.join(", ")}]`);
+  (transformHandlers(code, `/bot/${file}`, { root: "/bot", isGlobal: () => true })?.handlers ?? []).map((h) => `${h.id} ${h.where} [${h.captures.join(", ")}]`);
 
 const ui = `import { Button, command, Modal, named, Row, StringSelect } from "composurejs"\n`;
 

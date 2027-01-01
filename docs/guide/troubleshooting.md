@@ -43,6 +43,14 @@ Write the function inline on the prop, or declare it with `const go = (c) => ..`
 
 A hoisted handler cannot reach a function declared in the component around it. Declare it inside the handler, or at module scope.
 
+### `The onClick handler reads this of the function around it`
+
+A hoisted handler has no `this`, `super` or `arguments` of the method it was written in. Read the value into a `const` before the JSX (`const { price } = this`) and use that.
+
+### `The onClick handler reads .., which the module neither declares nor imports`
+
+Import it. If it is a global your project adds itself, read it as `globalThis.name`, or declare it in the module with `declare const`.
+
 ### ``The handler in .. captures `user`, which is an object``
 
 Handlers carry their values in the button's `custom_id`. Capture `user.id` and load the rest inside the handler.

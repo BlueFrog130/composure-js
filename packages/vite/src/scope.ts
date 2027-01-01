@@ -45,45 +45,94 @@ function patternNames(pattern: Node | null | undefined, out: string[] = []): str
 
 export const isFunction = (n: Node) => n.type === "FunctionDeclaration" || n.type === "FunctionExpression" || n.type === "ArrowFunctionExpression";
 
-/** A name a block's statement binds to one value: `const go = ..`, `function go() {}`. */
+/** A name a block's statement binds: `const go = ..`, `const { go } = ..`, `function go() {}`. */
 export interface Declared {
+  /** `const`, `let`, `var` or `function`. */
   kind: string;
   /** The VariableDeclarator or FunctionDeclaration. */
   node: Node;
 }
 
-/** Declarations hoisted to the top of a block or function body; `declared` collects the single-name ones. */
-function blockDeclarations(statements: Node[], declared?: Map<string, Declared>): string[] {
-  const out: string[] = [];
+/** Names declared in one scope. */
+export type Scope = Set<string> & {
+  /** The enclosing function's parameters, in a function's scope. */
+  params?: Set<string>;
+  /** What the variables and functions of a block (or a function's block body) are declared as. */
+  declared?: Map<string, Declared>;
+  /** Where a statement runs before the rest of that block: after its `{`, or at the start of each `case`. */
+  tops?: number[];
+  /** The nodes around that block. */
+  parents?: Node[];
+  /**
+   * The names the first release of the compiler did not see. Ids depend on what it saw (captures.ts),
+   * so what these change is kept apart.
+   */
+  late?: Set<string>;
+};
+
+/** What a block's own statements declare. */
+function blockScope(statements: Node[], tops: number[], parents: Node[]): Scope & Required<Pick<Scope, "declared" | "late">> {
+  const scope = Object.assign(new Set<string>(), { declared: new Map<string, Declared>(), late: new Set<string>(), tops, parents });
   for (let s of statements) {
     if (s.type === "ExportNamedDeclaration" && s.declaration) s = s.declaration;
     if (s.type === "VariableDeclaration") {
       for (const d of s.declarations) {
-        patternNames(d.id, out);
-        if (d.id.type === "Identifier") declared?.set(d.id.name, { kind: s.kind, node: d });
+        for (const name of patternNames(d.id)) scope.add(name).declared.set(name, { kind: s.kind, node: d });
       }
     } else if ((s.type === "FunctionDeclaration" || s.type === "ClassDeclaration") && s.id) {
-      out.push(s.id.name);
-      if (s.type === "FunctionDeclaration") declared?.set(s.id.name, { kind: "function", node: s });
+      scope.add(s.id.name);
+      if (s.type === "FunctionDeclaration") scope.declared.set(s.id.name, { kind: "function", node: s });
+    } else if (s.type === "TSEnumDeclaration") {
+      scope.add(s.id.name);
+      scope.late.add(s.id.name);
     }
   }
-  return out;
+  return scope;
 }
 
-/**
- * Names declared in one scope; `params` are the enclosing function's parameters. A block (or a
- * function's block body) also keeps its `declared` bindings, itself, and the nodes around it.
- */
-export type Scope = Set<string> & { params?: Set<string>; declared?: Map<string, Declared>; block?: Node; parents?: Node[] };
+/** `var`s anywhere in `nodes`, which belong to the function around them. */
+function* nestedVars(nodes: Node[]): Generator<Node> {
+  for (const node of nodes) {
+    if (isFunction(node) || node.type === "ClassDeclaration" || node.type === "ClassExpression") continue;
+    if (node.type === "VariableDeclaration" && node.kind === "var") yield* node.declarations;
+    yield* nestedVars(children(node).map(([, child]) => child));
+  }
+}
 
-export const unwrap = (expr: Node): Node =>
-  expr.type === "ParenthesizedExpression" || expr.type === "TSAsExpression" || expr.type === "TSSatisfiesExpression" || expr.type === "TSNonNullExpression"
-    ? unwrap(expr.expression)
-    : expr;
+/** Every name a module declares or imports at its top level, including what it only `declare`s. */
+export function moduleNames(program: Node): Set<string> {
+  const names = new Set<string>();
+  const visit = (statements: Node[]) => {
+    for (let s of statements) {
+      if ((s.type === "ExportNamedDeclaration" || s.type === "ExportDefaultDeclaration") && s.declaration) s = s.declaration;
+      if (s.type === "ImportDeclaration") for (const spec of s.specifiers) names.add(spec.local.name);
+      else if (s.type === "VariableDeclaration") for (const d of s.declarations) patternNames(d.id).forEach((name) => names.add(name));
+      else if (s.type === "TSModuleDeclaration" && s.global) visit(s.body.body);
+      else if (s.id?.type === "Identifier") names.add(s.id.name);
+    }
+  };
+  visit(program.body);
+  for (const d of nestedVars(program.body)) patternNames(d.id).forEach((name) => names.add(name));
+  return names;
+}
+
+/** `(x)`, `x as T`, `x!`: the same value as the expression they hold. */
+export const isWrapper = ({ type }: Node): boolean =>
+  type === "ParenthesizedExpression" ||
+  type === "TSAsExpression" ||
+  type === "TSSatisfiesExpression" ||
+  type === "TSNonNullExpression" ||
+  type === "TSTypeAssertion" ||
+  type === "TSInstantiationExpression";
+
+export const unwrap = (expr: Node): Node => (isWrapper(expr) ? unwrap(expr.expression) : expr);
 
 /** The function a local declaration holds as written (`const go = (c) => ..`, `function go() {}`), if any. */
-export const declaredFunction = (d: Declared): Node | undefined =>
-  d.kind === "function" ? d.node : d.node.init && isFunction(unwrap(d.node.init)) ? unwrap(d.node.init) : undefined;
+export function declaredFunction({ kind, node }: Declared): Node | undefined {
+  if (kind === "function") return node;
+  const value = node.id.type === "Identifier" && node.init ? unwrap(node.init) : undefined;
+  return value && isFunction(value) ? value : undefined;
+}
 
 export interface Visitor {
   /** Return false to skip the node's children. */
@@ -97,15 +146,22 @@ export function walk(node: Node, visitor: Visitor, parents: Node[] = [], scopes:
   const inner = [...parents, node];
 
   if (isFunction(node)) {
-    const scope: Scope = new Set();
-    scope.params = new Set(node.params.flatMap((p: Node) => patternNames(p, [])));
-    if (node.type === "FunctionExpression" && node.id) scope.add(node.id.name);
-    for (const n of scope.params) scope.add(n);
+    const params = new Set<string>(node.params.flatMap((p: Node) => patternNames(p)));
+    const names = node.type === "FunctionExpression" && node.id ? [node.id.name, ...params] : [...params];
     const body = node.body;
+    let scope: Scope = new Set(names);
     if (body.type === "BlockStatement") {
-      Object.assign(scope, { declared: new Map(), block: body, parents: inner });
-      blockDeclarations(body.body, scope.declared).forEach((n) => scope.add(n));
+      const block = blockScope(body.body, [body.start + 1], inner);
+      for (const name of names) block.add(name);
+      for (const d of nestedVars(body.body)) {
+        for (const name of patternNames(d.id).filter((n) => !block.has(n))) {
+          block.add(name).late.add(name);
+          block.declared.set(name, { kind: "var", node: d });
+        }
+      }
+      scope = block;
     }
+    scope.params = params;
     const next = [...scopes, scope];
     for (const p of node.params) walkPattern(p, visitor, inner, next);
     if (body.type === "BlockStatement") for (const s of body.body) walk(s, visitor, [...inner, body], next);
@@ -113,9 +169,21 @@ export function walk(node: Node, visitor: Visitor, parents: Node[] = [], scopes:
     return;
   }
   if (node.type === "BlockStatement" || node.type === "StaticBlock") {
-    const declared = new Map<string, Declared>();
-    const next = [...scopes, Object.assign(new Set(blockDeclarations(node.body, declared)), { declared, block: node, parents: inner })];
+    const next = [...scopes, blockScope(node.body, [node.start + 1], inner)];
     for (const s of node.body) walk(s, visitor, inner, next);
+    return;
+  }
+  if (node.type === "SwitchStatement") {
+    walk(node.discriminant, visitor, inner, scopes);
+    // One block for every `case`; the statements before the first one that runs are in none.
+    const bodies: Node[][] = node.cases.map((c: Node) => c.consequent);
+    const scope = blockScope(
+      bodies.flat(),
+      bodies.flatMap(([first]) => (first ? [first.start] : [])),
+      inner,
+    );
+    scope.late = new Set(scope);
+    for (const c of node.cases) walk(c, visitor, inner, [...scopes, scope]);
     return;
   }
   if (node.type === "ForStatement" || node.type === "ForInStatement" || node.type === "ForOfStatement") {
@@ -136,16 +204,27 @@ export function walk(node: Node, visitor: Visitor, parents: Node[] = [], scopes:
     if (node.init) walk(node.init, visitor, inner, scopes);
     return;
   }
-  if (node.type === "FunctionDeclaration" || node.type === "ClassDeclaration") {
-    // name declared by the enclosing block
+  // A class expression's name is only known inside it.
+  if (node.type === "ClassExpression" && node.id) {
+    const name: Scope = new Set([node.id.name]);
+    name.late = new Set(name);
+    scopes = [...scopes, name];
   }
+  if (node.type === "TSEnumDeclaration") {
+    const members: Node[] = node.body.members;
+    const next = [...scopes, new Set(members.map((m) => String(m.id.name ?? m.id.value)))];
+    for (const m of members) if (m.initializer) walk(m.initializer, visitor, [...inner, m], next);
+    return;
+  }
+  // `import.meta`, `new.target`: neither part is a name.
+  if (node.type === "MetaProperty") return;
   if (node.type === "Identifier") {
     if (isReference(node, parents[parents.length - 1])) visitor.reference?.(node, parents, scopes);
     return;
   }
   if (node.type.startsWith("TS")) {
     // Types are erased: only expressions wrapped in `x as T`, `x!`, `x satisfies T` matter.
-    if (node.expression) walk(node.expression, visitor, inner, scopes);
+    if (isWrapper(node)) walk(node.expression, visitor, inner, scopes);
     return;
   }
   if (node.type === "LabeledStatement" || node.type === "BreakStatement" || node.type === "ContinueStatement") {
@@ -195,9 +274,10 @@ function isReference(node: Node, parent: Node | undefined): boolean {
     case "Property":
       return parent.value === node || (parent.computed && parent.key === node);
     case "MethodDefinition":
+      return parent.computed && parent.key === node;
     case "PropertyDefinition":
     case "AccessorProperty":
-      return parent.computed && parent.key === node;
+      return parent.value === node || (parent.computed && parent.key === node);
     case "ImportSpecifier":
     case "ImportDefaultSpecifier":
     case "ImportNamespaceSpecifier":

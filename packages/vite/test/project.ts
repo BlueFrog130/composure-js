@@ -12,6 +12,8 @@ export type BuiltBot = { app: composurejs.App } & Pick<typeof testing, "answer" 
 
 export interface BuildOptions extends ComposureOptions {
   ci?: boolean;
+  /** Vite's. */
+  define?: Record<string, string>;
 }
 
 export class Project {
@@ -35,7 +37,7 @@ export class Project {
   }
 
   /** `vite build`; the warnings it printed, and with them where its output is. */
-  async build({ ci, ...options }: BuildOptions = {}): Promise<{ warnings: string[]; out: string }> {
+  async build({ ci, define = {}, ...options }: BuildOptions = {}): Promise<{ warnings: string[]; out: string }> {
     const warnings: string[] = [];
     const logger = createLogger("warn");
     logger.warn = (msg) => void warnings.push(msg);
@@ -47,6 +49,7 @@ export class Project {
       await build({
         root: this.dir,
         configFile: false,
+        define,
         customLogger: logger,
         logLevel: "warn",
         plugins: [composure({ placement: false, ...options })],

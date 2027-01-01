@@ -7,6 +7,7 @@ const idsIn = (out: string | undefined) => [...(out ?? "").matchAll(/__composure
 
 const counter = `
 import { Button, Container, Row, Text } from "composurejs"
+import { STEP_LIMIT } from "./limits"
 
 export const Counter = ({ count, owner }: { count: number; owner: string }) => (
   <Container>
@@ -66,6 +67,7 @@ describe("transformHandlers", () => {
   test("named() gives a stable id of your choosing", () => {
     const out = run(`
       import { Button, named } from "composurejs"
+      import { toggle } from "./roles"
       export const Roles = ({ role }: { role: string }) => <Button onClick={named("toggle-role", (c) => toggle(c, role))}>Toggle</Button>
     `);
     expect(out).toContain(`onClick={__composure_h0.bind([role])}`);
@@ -189,6 +191,35 @@ describe("transformHandlers", () => {
     expect(out).toContain(`const t = __composure_h0.bind([role]); return <Button onClick={t} />`);
   });
 
+  test.each([
+    ["this", `export class Shop { price = 1; render() { return <Button onClick={(c) => c.reply(this.price)} /> } }`, "The onClick handler reads this of the function around it"],
+    ["this, in a tag", `export class Shop { render() { return <Button onClick={() => <this.Row />} /> } }`, "The onClick handler reads this of the function around it"],
+    ["super", `export class Shop extends Base { render() { return <Button onClick={() => super.render()} /> } }`, "The onClick handler reads super of the function around it"],
+    ["arguments", `export function V() { return <Button onClick={() => arguments.length} /> }`, "The onClick handler reads arguments of the function around it"],
+    ["a name nothing declares", `export const V = () => <Button onClick={() => missing()} />`, "The onClick handler reads missing, which the module neither declares nor imports"],
+    ["a tag nothing declares", `export const V = () => <Button onClick={() => <Missing />} />`, "The onClick handler reads Missing, which the module neither declares nor imports"],
+    ["a handler nothing declares", `export const V = () => <Button onClick={missing} />`, "onClick={missing}: the module neither declares nor imports missing"],
+    [
+      "a tag from a prop",
+      `export const V = ({ lib }) => <Button onClick={() => <lib.Text>x</lib.Text>} />`,
+      "<lib.Text> is defined inside a function, but the onClick handler rendering it",
+    ],
+    [
+      "a function in a case",
+      `export const V = ({ n }) => { switch (n) { case 1: const say = () => "x"; return <Button onClick={() => say()} /> } }`,
+      "The onClick handler reads say, a function",
+    ],
+    ["a let of a prop", `export const V = (props) => { let { onClick } = props; return <Button onClick={onClick} /> }`, "onClick={onClick}: onClick is declared with let"],
+  ])("a handler reading %s is a compile error", (_, code, message) => {
+    expect(() => run(`import { Button } from "composurejs"\n${code}`)).toThrow(message);
+  });
+
+  test("globals of the runtimes a bot runs on, and names the caller knows, are no errors", () => {
+    const code = `import { Button } from "composurejs"\nexport const V = () => <Button onClick={() => [console, fetch, caches, Bun, process.env, typeof missing, BUILD_ID]} />`;
+    expect(() => run(code)).toThrow("reads BUILD_ID");
+    expect(transformHandlers(code, "/bot/a.tsx", { isGlobal: () => true })).toBeDefined();
+  });
+
   test("a hoisted handler may not read a function declared inside a function, its own name included", () => {
     expect(() =>
       run(`import { Button } from "composurejs"
@@ -231,6 +262,13 @@ describe("transformHandlers", () => {
     expect(() => run(`import { Button } from "composurejs"\nimport { make } from "./x"\nexport const V = () => <Button onClick={make(1)} />`)).toThrow(
       "onClick={make(..)}: a handler made by a call cannot be hoisted",
     );
+  });
+
+  test("a handler prop under another name passes on as it is", () => {
+    const out = run(`import { Button } from "composurejs"
+      export const V = (props) => { const { actions } = props; const { press: go } = actions; return <><Button onClick={go} /><Button onClick={() => 1} /></> }`)!;
+    expect(out).toContain("<Button onClick={go} />");
+    expect(idsIn(out)).toHaveLength(1);
   });
 
   test("leaves modules without handlers alone", () => {

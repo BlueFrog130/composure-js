@@ -94,12 +94,13 @@ export const Menu = ({ page }: { page: number }) => (
 )
 ```
 
-The handler is compiled where it is written (`<Primary onClick={..}>`), and `Primary` receives its reference. A handler made by a call (`onClick={make(x)}`), a local that does not hold a function written there (`const go = make(x)`), and one declared with `let` cannot be hoisted and are compile errors. So is a hoisted handler that reads a function declared inside a function, including a local handler naming itself: declare that function inside the handler, or at module scope. One message cannot place the same handler with the same captures twice, since each `custom_id` must be unique.
+The handler is compiled where it is written (`<Primary onClick={..}>`), and `Primary` receives its reference. Taking it from `props` first works too: `const { onClick } = props`. A handler made by a call (`onClick={make(x)}`), a local that does not hold a function written there (`const go = make(x)`), and one declared with `let` cannot be hoisted and are compile errors. So is a hoisted handler that reads a function declared inside a function, including a local handler naming itself: declare that function inside the handler, or at module scope. One message cannot place the same handler with the same captures twice, since each `custom_id` must be unique.
 
 ## What a handler may read
 
 - **Strings, numbers, booleans** (and `null` / `undefined`) from props, locals and loop variables. Read the part you need: `item.id`, not `item`. Capturing an object or a function fails at render, saying what to capture instead (reading a function declared inside a function fails at compile time).
-- **Anything at module scope**: imports, constants, other components. A component a handler renders must be defined at module scope; one defined inside a function is a compile error.
+- **Nothing of the function around it but its variables.** `this`, `super` and `arguments` of an enclosing method or function are compile errors: read what you need into a `const` first.
+- **Anything at module scope**: imports, constants, other components. A name that the module neither declares nor imports, and that isn't a global of a runtime or a key of Vite's `define`, is a compile error; read a global of your own as `globalThis.name`. A component a handler renders must be defined at module scope; one defined inside a function is a compile error.
 - **Not too much.** Everything captured must fit in 100 characters. Carry an id and load the rest instead, for example in an async component:
 
 ```tsx twoslash

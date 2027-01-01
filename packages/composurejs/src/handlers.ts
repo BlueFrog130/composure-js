@@ -35,6 +35,7 @@ export type ModalValues = Record<string, unknown>;
 
 interface Handler {
   readonly id: string;
+  /** The paths read, in custom_id order: `item.id`, or `user?.name` where there may be no `user`. */
   readonly captures: readonly string[];
   readonly where: string;
   make(captures: Record<string, any>): (...args: any[]) => unknown;
@@ -60,7 +61,7 @@ export function __handler(id: string, captures: readonly string[], make: Handler
     const fields = values.map((value, i) => {
       const encoded = encodeValue(value);
       if (encoded === undefined) {
-        const path = captures[i];
+        const path = captures[i]!.replaceAll("?", "");
         const hint =
           typeof value === "function"
             ? "define it at module scope, where the hoisted handler can reach it"
@@ -129,11 +130,20 @@ export async function dispatchHandler(c: Context<any, any>, customId: string): P
   return (await handler.make(captures)(c, extra)) as Output;
 }
 
+/**
+ * Puts a captured value where the handler reads it. A path read with `?.` (`user?.name`) leaves out
+ * the objects that were not there either, so `user?.name.trim()` still stops at `user`.
+ */
 function setPath(target: Record<string, unknown>, path: string, value: unknown): void {
   const keys = path.split(".");
+  const last = keys.pop()!;
   let at = target;
-  for (const key of keys.slice(0, -1)) at = (at[key] ??= {}) as Record<string, unknown>;
-  at[keys[keys.length - 1]!] = value;
+  for (const key of keys) {
+    const name = key.replace("?", "");
+    if (value === undefined && name !== key && !at[name]) return;
+    at = (at[name] ??= {}) as Record<string, unknown>;
+  }
+  at[last] = value;
 }
 
 interface Submitted {

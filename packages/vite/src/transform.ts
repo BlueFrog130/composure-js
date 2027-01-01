@@ -6,11 +6,11 @@ import { createHash } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import MagicString, { type SourceMap } from "magic-string";
 import { parseSync } from "oxc-parser";
-import { captureLocals } from "./captures.ts";
+import { type Capture, captureLocals, type IsGlobal, isLate, isRuntimeGlobal } from "./captures.ts";
 import { HandlerTransformError } from "./errors.ts";
 import { fingerprint } from "./fingerprint.ts";
 import { type HandlerLock, LOCK_FILE } from "./lock.ts";
-import { declaredFunction, findScope, isFunction, type Node, type Scope, unwrap, walk } from "./scope.ts";
+import { type Declared, declaredFunction, findScope, isFunction, isWrapper, moduleNames, type Node, type Scope, unwrap, walk } from "./scope.ts";
 
 export { HandlerTransformError } from "./errors.ts";
 
@@ -53,8 +53,8 @@ interface SiteBase {
   series: string;
   ordinal: number;
   attr: string;
-  /** Member chains of enclosing-function bindings the closure reads (`count`, `item.id`). */
-  captures: string[];
+  /** What the closure reads of the functions around it. */
+  captures: Capture[];
 }
 
 /** A handler in the module, by how it is written. */
@@ -65,8 +65,8 @@ type Site = SiteBase &
     | { kind: "named"; name: string; call: Node }
     /** A module-level or imported name: wrapped when it holds a function, passed on when it already holds a reference. */
     | { kind: "reference" }
-    /** A local declaration an `on*` prop names, tagged where it is declared: in place, or at the top of `block` for a function declaration. */
-    | { kind: "local"; name: string; block?: Node }
+    /** A local declaration an `on*` prop names, tagged where it is declared: in place, or for a function declaration at the `tops` of its block. */
+    | { kind: "local"; name: string; tops?: number[] }
   );
 
 /** The module's ESTree program; undefined when it does not parse (the real compiler reports it). */
@@ -100,6 +100,8 @@ export interface TransformOptions {
   root?: string;
   /** The Handler Lock, to check generated ids given to `named()` against. Unset, or without a lock: any is taken. */
   locked?: () => HandlerLock | undefined;
+  /** Names that are there without the module declaring them. Default: the globals of the runtimes a bot runs on. */
+  isGlobal?: IsGlobal;
 }
 
 /**
@@ -114,10 +116,10 @@ export function transformHandlers(
   options: TransformOptions = {},
   parse: () => Node | undefined = () => parseModule(code, id),
 ): TransformResult | undefined {
-  if (!/\bon(?:Click|Select|Submit)\b|\bnamed\s*\(/.test(code)) return undefined;
+  if (!/\bon(?:Click|Select|Submit)\b|\bnamed\b/.test(code)) return undefined;
   const program = parse();
   if (!program) return undefined;
-  const sites = collectSites(program, code, options.locked ?? (() => undefined));
+  const sites = collectSites(program, code, options);
   if (sites.length === 0) return undefined;
 
   const file = relativePath(id, options.root);
@@ -128,7 +130,7 @@ export function transformHandlers(
     return {
       id: named ? site.name : generatedId(file, site, given),
       where: `${file}: ${site.owner}`,
-      captures: site.captures,
+      captures: site.captures.map(({ path }) => path),
       hash: fingerprint(site.closure),
       named,
       series: site.series,
@@ -140,9 +142,11 @@ export function transformHandlers(
   return { code: s.toString(), map: s.generateMap({ hires: true, source: id, includeContent: true }), handlers };
 }
 
-/** Every handler in the module, in source order. */
-function collectSites(program: Node, code: string, locked: () => HandlerLock | undefined): Site[] {
+/** Every handler in the module, in source order, save those found `later`. */
+function collectSites(program: Node, code: string, { locked = () => undefined, isGlobal = isRuntimeGlobal }: TransformOptions): Site[] {
   const isNamed = namedCalls(program);
+  const names = moduleNames(program);
+  const isKnown = (name: string) => names.has(name) || isGlobal(name);
   const sites: Site[] = [];
   const ordinals = new Map<string, number>();
   const position = (series: string) => {
@@ -150,6 +154,8 @@ function collectSites(program: Node, code: string, locked: () => HandlerLock | u
     ordinals.set(series, ordinal + 1);
     return { series, ordinal };
   };
+  /** Sites the first compiler did not find, counted after those it did, whose positions are in live ids. */
+  const later: (() => void)[] = [];
   const tagged = new Set<Node>();
 
   /** `onClick={go}` naming a local: its declaration is tagged once, however many props name it. */
@@ -157,8 +163,9 @@ function collectSites(program: Node, code: string, locked: () => HandlerLock | u
     const scope = scopes[at]!;
     const declared = scope.declared?.get(leaf.name);
     if (declared?.kind === "const" && declared.node.init && isNamed(unwrap(declared.node.init))) return;
+    const passedOn = declared && isFromParameter(declared, scopes.slice(0, at + 1));
     const fn = declared && declaredFunction(declared);
-    if (!fn) {
+    if (!fn && !passedOn) {
       throw new HandlerTransformError(
         `${attr}={${leaf.name}}: ${leaf.name} is a local variable that does not hold a function written there, so it cannot be hoisted. Write the handler inline, as a local const or function, at module scope, or use named("id", ..)`,
         leaf.start,
@@ -167,7 +174,7 @@ function collectSites(program: Node, code: string, locked: () => HandlerLock | u
     if (declared.kind !== "const" && declared.kind !== "function") {
       throw new HandlerTransformError(`${attr}={${leaf.name}}: ${leaf.name} is declared with ${declared.kind}; declare the handler with const`, leaf.start);
     }
-    if (tagged.has(fn)) return;
+    if (!fn || tagged.has(fn)) return;
     tagged.add(fn);
     const base = ownerOf(scope.parents!);
     const owner = base === "(module)" ? leaf.name : `${base}.${leaf.name}`;
@@ -175,26 +182,33 @@ function collectSites(program: Node, code: string, locked: () => HandlerLock | u
       kind: "local",
       closure: fn,
       name: leaf.name,
-      ...(declared.kind === "function" && { block: scope.block! }),
+      ...(declared.kind === "function" && { tops: scope.tops! }),
       owner,
       // A local counts apart from the handlers in its body, which share its owner.
       ...position(`${owner}|local`),
       attr: "local",
-      captures: captureLocals(fn, scopes.slice(0, at + 1), leaf.name, leaf.name),
+      captures: captureLocals(fn, scopes.slice(0, at + 1), { what: leaf.name, self: leaf.name, isKnown }),
     });
   };
 
   const prop = (leaf: Node, attr: string, owner: string, scopes: Scope[]) => {
     if (isFunction(leaf)) {
-      sites.push({ kind: "inline", closure: leaf, owner, ...position(owner), attr, captures: captureLocals(leaf, scopes, attr) });
+      sites.push({ kind: "inline", closure: leaf, owner, ...position(owner), attr, captures: captureLocals(leaf, scopes, { what: attr, isKnown }) });
     } else if (leaf.type === "Identifier") {
       const at = findScope(scopes, leaf.name);
       // Module scope, an import or a global: wrapped as a handler with no captures.
       if (at < 0) {
-        if (leaf.name !== "undefined") sites.push({ kind: "reference", closure: leaf, owner, ...position(owner), attr, captures: [] });
+        if (leaf.name === "undefined") return;
+        if (!isKnown(leaf.name)) throw new HandlerTransformError(`${attr}={${leaf.name}}: the module neither declares nor imports ${leaf.name}`, leaf.start);
+        sites.push({ kind: "reference", closure: leaf, owner, ...position(owner), attr, captures: [] });
       }
       // A parameter (a handler prop passed through a wrapper component) already holds a reference.
-      else if (!scopes[at]!.params?.has(leaf.name)) local(leaf, scopes, at, attr);
+      else if (scopes[at]!.params?.has(leaf.name)) return;
+      else if (isLate(scopes, leaf.name)) {
+        // The first compiler took it for a module-level name, so the handlers after it count it.
+        position(owner);
+        later.push(() => local(leaf, scopes, at, attr));
+      } else local(leaf, scopes, at, attr);
     } else if (leaf.type === "CallExpression" && !isNamed(leaf)) {
       throw new HandlerTransformError(
         `${attr}={${code.slice(leaf.callee.start, leaf.callee.end)}(..)}: a handler made by a call cannot be hoisted. Write it inline, define it at module scope, or use named("id", ..)`,
@@ -210,15 +224,31 @@ function collectSites(program: Node, code: string, locked: () => HandlerLock | u
         for (const leaf of handlerLeaves(node.value.expression)) prop(leaf, node.name.name, owner, scopes);
       } else if (isNamed(node)) {
         const { name, fn } = namedArguments(node);
-        const pinned = GENERATED_ID.test(name) ? pinnedCaptures(name, locked(), node) : undefined;
         if (sites.some((s) => s.kind === "named" && s.name === name)) throw new HandlerTransformError(`named("${name}") is used twice in this module`, node.start);
         const owner = ownerOf(parents);
-        const captures = captureLocals(fn, scopes, `named("${name}")`);
-        sites.push({ kind: "named", name, call: node, closure: fn, owner, ...position(owner), attr: "named", captures: pinned ? pinned(captures) : captures });
+        const captures = captureLocals(fn, scopes, { what: `named("${name}")`, isKnown });
+        const pinned = GENERATED_ID.test(name) ? pinnedCaptures(name, captures, locked(), node) : captures;
+        sites.push({ kind: "named", name, call: node, closure: fn, owner, ...position(owner), attr: "named", captures: pinned });
       }
     },
   });
+  for (const add of later) add();
   return sites;
+}
+
+/**
+ * `const { onClick } = props`, `const go = props.onClick`: a handler prop by another name, which
+ * holds a reference like the prop does.
+ */
+function isFromParameter({ kind, node }: Declared, scopes: Scope[]): boolean {
+  if (kind === "function" || !node.init) return false;
+  let from = unwrap(node.init);
+  while (from.type === "MemberExpression" || from.type === "ChainExpression") from = unwrap(from.type === "MemberExpression" ? from.object : from.expression);
+  if (from.type !== "Identifier") return false;
+  const at = findScope(scopes, from.name);
+  if (at < 0) return false;
+  const declared = scopes[at]!.declared?.get(from.name);
+  return scopes[at]!.params?.has(from.name) || (!!declared && declared.node !== node && isFromParameter(declared, scopes.slice(0, at + 1)));
 }
 
 /** Whether a node calls composurejs's `named`, as the module imports it. */
@@ -258,8 +288,8 @@ function namedArguments(call: Node): { name: string; fn: Node } {
  * For `named("_gSRbP8h", fn)`, a handler keeping the id it was generated with: the captures in the
  * lock's order, which the custom_ids already sent have. Throws when they could not be decoded.
  */
-function pinnedCaptures(id: string, lock: HandlerLock | undefined, call: Node): ((captures: string[]) => string[]) | undefined {
-  if (!lock) return undefined;
+function pinnedCaptures(id: string, captures: Capture[], lock: HandlerLock | undefined, call: Node): Capture[] {
+  if (!lock) return captures;
   const entry = lock[id];
   if (!entry) {
     throw new HandlerTransformError(
@@ -267,13 +297,12 @@ function pinnedCaptures(id: string, lock: HandlerLock | undefined, call: Node): 
       call.start,
     );
   }
-  return (captures) => {
-    if ([...captures].sort().join() === [...entry.captures].sort().join()) return entry.captures;
-    throw new HandlerTransformError(
-      `named("${id}", ..) captures [${captures.join(", ")}], but the buttons already sent with this id carry [${entry.captures.join(", ")}] (${LOCK_FILE}), so they would not decode. Read exactly those values, or give the handler an id of its own`,
-      call.start,
-    );
-  };
+  const ordered = entry.captures.flatMap((path) => captures.find((c) => c.path === path) ?? []);
+  if (ordered.length === entry.captures.length && ordered.length === captures.length) return ordered;
+  throw new HandlerTransformError(
+    `named("${id}", ..) captures [${captures.map((c) => c.path).join(", ")}], but the buttons already sent with this id carry [${entry.captures.join(", ")}] (${LOCK_FILE}), so they would not decode. Read exactly those values, or give the handler an id of its own`,
+    call.start,
+  );
 }
 
 /**
@@ -282,7 +311,7 @@ function pinnedCaptures(id: string, lock: HandlerLock | undefined, call: Node): 
  * for the handler that took the position that one was generated for.
  */
 function generatedId(file: string, { owner, ordinal, attr, captures }: Site, given: Set<string>): string {
-  const key = `${file}|${owner}|${ordinal}|${attr}|${captures.join(",")}`;
+  const key = `${file}|${owner}|${ordinal}|${attr}|${captures.map((c) => c.path).join(",")}`;
   const hashed = (text: string) => `_${createHash("sha256").update(text).digest("base64url").slice(0, 7)}`;
   let id = hashed(key);
   for (let n = 2; given.has(id); n++) id = hashed(`${key}|${n}`);
@@ -302,16 +331,18 @@ function emit(code: string, program: Node, sites: Site[], handlers: ShippedHandl
     const { id, where } = handlers[i]!;
     const ref = `__composure_h${i}`;
     const closure = s.slice(site.closure.start, site.closure.end);
-    const values = `[${site.captures.join(", ")}]`;
+    const values = `[${site.captures.map((c) => c.value).join(", ")}]`;
     const { start, end } = replaced(site);
     if (site.kind === "local") {
-      if (site.block) s.appendLeft(site.block.start + 1, ` ${ref}.local(${site.name}, () => ${values});`);
+      if (site.tops) for (const at of site.tops) s.appendLeft(at, ` ${ref}.local(${site.name}, () => ${values});`);
       else s.overwrite(start, end, `${ref}.local(${closure}, () => ${values})`);
     } else if (site.kind === "reference") s.overwrite(start, end, `(typeof ${closure} === "function" ? ${ref}.bind(${values}) : ${closure})`);
     else s.overwrite(start, end, `${ref}.bind(${values})`);
-    const roots = [...new Set(site.captures.map((path) => path.split(".")[0]!))];
+    const roots = [...new Set(site.captures.map(({ path }) => path.split(".")[0]!))];
+    // With its `?.`, so a click does not find a `user` where there was none.
+    const captures = site.captures.map(({ path, value }) => (value === "undefined" ? path : value));
     decls[i] =
-      `const ${ref} = __composure_handler(${JSON.stringify(id)}, ${JSON.stringify(site.captures)}, (${roots.length > 0 ? `{ ${roots.join(", ")} }` : ""}) => (${closure}), ${JSON.stringify(where)});`;
+      `const ${ref} = __composure_handler(${JSON.stringify(id)}, ${JSON.stringify(captures)}, (${roots.length > 0 ? `{ ${roots.join(", ")} }` : ""}) => (${closure}), ${JSON.stringify(where)});`;
   }
   const header = `\nimport { __handler as __composure_handler } from "composurejs";\n${decls.join("\n")}\n`;
   const lastImport = (program.body as Node[]).findLast((n) => n.type === "ImportDeclaration");
@@ -325,17 +356,9 @@ function emit(code: string, program: Node, sites: Site[], handlers: ShippedHandl
  * `&&`, both sides of `||` and `??`, through parentheses and type assertions.
  */
 function handlerLeaves(expr: Node): Node[] {
-  switch (expr.type) {
-    case "ParenthesizedExpression":
-    case "TSAsExpression":
-    case "TSSatisfiesExpression":
-    case "TSNonNullExpression":
-      return handlerLeaves(expr.expression);
-    case "ConditionalExpression":
-      return [...handlerLeaves(expr.consequent), ...handlerLeaves(expr.alternate)];
-    case "LogicalExpression":
-      return expr.operator === "&&" ? handlerLeaves(expr.right) : [...handlerLeaves(expr.left), ...handlerLeaves(expr.right)];
-  }
+  if (isWrapper(expr)) return handlerLeaves(expr.expression);
+  if (expr.type === "ConditionalExpression") return [...handlerLeaves(expr.consequent), ...handlerLeaves(expr.alternate)];
+  if (expr.type === "LogicalExpression") return expr.operator === "&&" ? handlerLeaves(expr.right) : [...handlerLeaves(expr.left), ...handlerLeaves(expr.right)];
   return [expr];
 }
 
