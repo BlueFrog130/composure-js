@@ -71,6 +71,22 @@ export class RequestTimeoutError extends Error {
   }
 }
 
+/**
+ * The Transport failed to send a REST request or read its response (ADR 0006). `route` is the
+ * template. What the Transport threw is not attached: it can hold the URL, and so a token.
+ */
+export class TransportError extends Error {
+  override name = "TransportError";
+  constructor(
+    readonly route: string,
+    /** The runtime's error code (`ECONNRESET`, `ENOTFOUND`, ...), if it gave one. */
+    readonly code: string | undefined,
+    message: string,
+  ) {
+    super(`${route}: ${message}${code ? ` (${code})` : ""}`);
+  }
+}
+
 /** A 429, or a used-up rate limit bucket, asked to wait longer than the client's cap (ADR 0006). */
 export class RateLimitedError extends Error {
   override name = "RateLimitedError";

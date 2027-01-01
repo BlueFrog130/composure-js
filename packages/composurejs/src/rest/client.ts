@@ -3,7 +3,7 @@
 // 429 is still waited out; a wait longer than `maxRateLimitWait` throws instead. Requests that are
 // safe to repeat (not POST) are retried on network errors, timeouts and 5xx.
 import type { Upload } from "../components.ts";
-import { DiscordApiError, RateLimitedError, RequestTimeoutError } from "../errors.ts";
+import { DiscordApiError, RateLimitedError, RequestTimeoutError, TransportError } from "../errors.ts";
 import { defaultLogger, type Logger } from "../log.ts";
 import { DISCORD_API, fetchTransport, formData, type Transport } from "../transport.ts";
 import type { operations } from "./schema.d.ts";
@@ -110,6 +110,7 @@ export class RestClient {
     const routeKey = `${auth} ${template}`;
     const major = MAJOR_PARAMS.map((name) => init.params?.[name] ?? "").join("/");
     const bucketKey = () => `${auth} ${bucketOfRoute.get(routeKey) ?? template} ${major}`;
+    const failed = (error: unknown) => transportError(template, error, init.params);
     let limited = 0;
     let retries = 0;
 
@@ -134,7 +135,7 @@ export class RestClient {
 
       let response: Response;
       try {
-        response = await this.#send(url, { method: route.method, headers, ...(body !== undefined && { body }) }, template);
+        response = await this.#send(url, { method: route.method, headers, ...(body !== undefined && { body }) }, template, failed);
       } catch (error) {
         const delay = RETRY_DELAYS[retries];
         if (!repeatable || delay === undefined) throw error;
@@ -149,13 +150,13 @@ export class RestClient {
       const delay = RETRY_DELAYS[retries];
       if (RETRY_STATUS.has(response.status) && repeatable && delay !== undefined) {
         retries++;
-        await response.body?.cancel();
+        await response.body?.cancel().catch(() => {});
         this.#logger.debug({ msg: "Discord answered 5xx; retrying", route: template, status: response.status });
         await sleep(delay);
         continue;
       }
       if (response.status === 429) {
-        const limit = (await readJson(response)) as { retry_after?: number; global?: boolean } | undefined;
+        const limit = (await readJson(response, failed)) as { retry_after?: number; global?: boolean } | undefined;
         const retryAfter = limit?.retry_after ?? Number(response.headers.get("Retry-After") ?? 1);
         const global = limit?.global ?? false;
         if (retryAfter * 1000 > this.#maxWait || ++limited > MAX_LIMITED) {
@@ -167,15 +168,15 @@ export class RestClient {
         continue;
       }
       if (!response.ok) {
-        const error = (await readJson(response)) as { code?: number; message?: string; errors?: unknown } | undefined;
+        const error = (await readJson(response, failed)) as { code?: number; message?: string; errors?: unknown } | undefined;
         throw new DiscordApiError(response.status, error?.code, template, error?.errors, error?.message ?? response.statusText);
       }
-      return (response.status === 204 ? undefined : await readJson(response)) as ResponseBody<O>;
+      return (response.status === 204 ? undefined : await readJson(response, failed)) as ResponseBody<O>;
     }
   }
 
   /** One attempt, bounded by the timeout. The signal aborts `fetch`; the race covers Transports that ignore it. */
-  async #send(url: string, init: globalThis.RequestInit, template: string): Promise<Response> {
+  async #send(url: string, init: globalThis.RequestInit, template: string, failed: (error: unknown) => TransportError): Promise<Response> {
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     const timedOut = new Promise<never>((_, reject) => {
@@ -186,6 +187,9 @@ export class RestClient {
     });
     try {
       return await Promise.race([this.#transport(new Request(url, { ...init, signal: controller.signal })), timedOut]);
+    } catch (error) {
+      // Only the timeout aborts; a Transport may reject on that before `timedOut` does.
+      throw controller.signal.aborted ? new RequestTimeoutError(template, this.#timeout) : failed(error);
     } finally {
       clearTimeout(timer);
     }
@@ -224,6 +228,8 @@ function fillPath(template: string, params: Record<string, string>): string {
   return template.replace(/\{(\w+)\}/g, (_, name: string) => {
     const value = params[name];
     if (value === undefined) throw new Error(`Missing path parameter "${name}" for ${template}`);
+    // Not escaped by encodeURIComponent: each resolves to another path, so another endpoint.
+    if (/^\.{0,2}$/.test(value)) throw new Error(`Path parameter "${name}" is ${JSON.stringify(value)} for ${template}`);
     return encodeURIComponent(value);
   });
 }
@@ -234,8 +240,24 @@ function queryString(query: RequestInit["query"]): string {
   return entries.length > 0 ? `?${new URLSearchParams(entries.map(([k, v]) => [k, String(v)]))}` : "";
 }
 
-async function readJson(response: Response): Promise<unknown> {
-  const text = await response.text();
+/**
+ * What the Transport threw as a {@link TransportError}, leaving out whatever may hold the URL (it can
+ * hold the Interaction token): Bun puts it in `path`, workerd in some messages.
+ */
+function transportError(route: string, error: unknown, params: Record<string, string> = {}): TransportError {
+  const tokens = Object.keys(params).filter((name) => name.endsWith("_token"));
+  const safe = (text: unknown) => (typeof text === "string" && !text.includes("/") && !tokens.some((name) => text.includes(params[name]!)) ? text : undefined);
+  const thrown = (error ?? {}) as Partial<Error> & { code?: unknown };
+  // Node's fetch keeps the reason on the cause.
+  const cause = (thrown.cause ?? {}) as typeof thrown;
+  const message = [safe(thrown.name) ?? "Error", safe(thrown.message), safe(cause.message)].filter(Boolean).join(": ");
+  return new TransportError(route, safe(thrown.code) ?? safe(cause.code), message);
+}
+
+async function readJson(response: Response, failed: (error: unknown) => TransportError): Promise<unknown> {
+  const text = await response.text().catch((error: unknown) => {
+    throw failed(error);
+  });
   if (!text) return undefined;
   try {
     return JSON.parse(text);

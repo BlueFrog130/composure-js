@@ -3,11 +3,12 @@ import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseEnv } from "node:util";
 import { Command, CommanderError, InvalidArgumentError, Option } from "commander";
+import { readAppConfig } from "@composurejs/vite";
 import type { Transport } from "composurejs";
 import { loadEnv } from "vite";
 import pkg from "../package.json" with { type: "json" };
-import { defaultEntry, loadApp } from "./load.ts";
-import { apply, configFromEnv, counts, formatPlan, hasChanges, plan, SCOPE_VAR_PREFIX, summary, SyncError } from "composurejs/sync";
+import { entryFrom, loadApp } from "./load.ts";
+import { apply, configFromEnv, counts, formatPlan, hasChanges, isGuildId, plan, SCOPE_VAR_PREFIX, summary, SyncError } from "composurejs/sync";
 import type { Ui } from "./ui.ts";
 
 export interface Io {
@@ -46,7 +47,7 @@ Env files:
 Exit status: 0 synced or up to date, 1 failed or cancelled, 2 out of date (--check).`;
 
 function guildId(value: string): string {
-  if (!/^\d{17,20}$/.test(value)) throw new InvalidArgumentError("not a guild id");
+  if (!isGuildId(value)) throw new InvalidArgumentError("not a guild id");
   return value;
 }
 
@@ -62,9 +63,9 @@ export async function main(argv: string[], io: Io): Promise<number> {
   program
     .command("sync")
     .description("Make Discord's Command Definitions match the App's: show the plan, then apply it after confirming. Extra Commands Discord has are deleted.")
-    .option("--app <file>", "module exporting the App as `app` or default (default: src/app.tsx)")
+    .option("--app <file>", "module exporting the App as `app` or default (default: composure({ app }) in the Vite config, else src/app.tsx)")
     .option("--root <dir>", "project root", ".")
-    .option("--mode <mode>", "which .env files to load, as Vite does", "production")
+    .option("--mode <mode>", "which .env files and Vite config to load, as Vite does", "production")
     .option("--guild <id>", "send every Command to this one guild instead", guildId)
     .addOption(new Option("--dry-run", "only show the plan").conflicts(["check", "yes"]))
     .addOption(new Option("--check", "only show the plan; exit 2 when Discord is out of date (for CI)").conflicts("yes"))
@@ -91,12 +92,16 @@ export async function sync(options: SyncOptions, io: Io): Promise<number> {
     const root = resolve(options.root);
     const config = configFromEnv(io.readEnvFiles === false ? io.env : projectEnv(root, options.mode, io.env, ui));
     if (options.guild) config.guild = options.guild;
-    const entry = options.app ?? defaultEntry(root);
+    // As `vite build` would, unless development is asked for: import.meta.env.DEV decides what some Apps list.
+    process.env.NODE_ENV ??= options.mode === "development" ? "development" : "production";
+    const source = await readAppConfig(root, options.mode);
+    if (source.error) ui.warn(`The Vite config could not be loaded, so its resolve, define and composure({ app }) are not used: ${source.error.message}`);
+    const entry = options.app ?? entryFrom(root, source.appFile);
     const rest = io.transport ? { transport: io.transport } : {};
 
     const definitions = await ui.step(
       `Loading ${entry}`,
-      async () => (await loadApp(root, entry)).definitions(),
+      async () => (await loadApp(root, entry, source)).definitions(),
       (d) => `Loaded ${entry}: ${d.length} Command${d.length === 1 ? "" : "s"}`,
     );
     const where = config.guild ? `guild ${config.guild}` : "Discord";

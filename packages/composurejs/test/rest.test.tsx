@@ -1,6 +1,6 @@
 import { describe, expect, test, vi } from "vitest";
 import { App, command, CredentialsError, DiscordApiError, File, type Logger, RateLimitedError, RequestTimeoutError, Text, upload } from "composurejs";
-import { addMemberRole, BotClient, createMessage, executeWebhook, getMessages, kickMember } from "composurejs/rest";
+import { addMemberRole, BotClient, createMessage, executeWebhook, getMessages, kickMember, removeMemberRole } from "composurejs/rest";
 import { answer, chatInput, MockTransport, TestKey } from "composurejs/testing";
 
 const quiet: Logger = { debug() {}, info() {}, warn() {}, error() {} };
@@ -48,6 +48,19 @@ describe("BotClient", () => {
     await kickMember(bot(transport), "g", "u", { reason: "spam, again" });
     expect(transport.requests.map((r) => r.path)).toEqual(["/channels/9/messages?limit=5", "/guilds/g/members/u%2F..%2Fx/roles/r", "/guilds/g/members/u"]);
     expect(transport.requests[2]!.headers.get("x-audit-log-reason")).toBe("spam%2C%20again");
+  });
+
+  test("a path parameter that would change the path is refused before sending", async () => {
+    const transport = new MockTransport();
+    for (const userId of ["", ".", ".."]) {
+      await expect(removeMemberRole(bot(transport), "g", userId, "r")).rejects.toThrow(
+        `Path parameter "user_id" is ${JSON.stringify(userId)} for /guilds/{guild_id}/members/{user_id}/roles/{role_id}`,
+      );
+    }
+    expect(transport.requests).toEqual([]);
+    // Encoded, so still one segment.
+    await removeMemberRole(bot(transport), "g", "%2e%2e", "r");
+    expect(transport.requests[0]!.path).toBe("/guilds/g/members/%252e%252e/roles/r");
   });
 
   test("errors carry status, code and the route template, never the URL", async () => {

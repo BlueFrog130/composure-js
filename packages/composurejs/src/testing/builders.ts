@@ -6,6 +6,7 @@ import type {
   APIMessageComponentInteraction,
   APIModalSubmitInteraction,
   APIPingInteraction,
+  APIPrimaryEntryPointCommandInteraction,
   APIUserApplicationCommandInteraction,
 } from "discord-api-types/v10";
 import type { ChatInputInteraction, Interaction, Member, User } from "../discord.ts";
@@ -215,6 +216,18 @@ class AutocompleteBuilder extends ChatInputBuilder<APIApplicationCommandAutocomp
   }
 }
 
+class EntryPointBuilder extends InteractionBuilder<APIPrimaryEntryPointCommandInteraction> {
+  protected readonly type = 2;
+
+  constructor(readonly name: string) {
+    super();
+  }
+
+  protected data(): Data {
+    return { id: snowflake(), name: this.name, type: 4 };
+  }
+}
+
 class UserCommandBuilder extends ResolvingBuilder<APIUserApplicationCommandInteraction> {
   protected readonly type = 2;
   #target: string;
@@ -396,6 +409,11 @@ export function messageCommand(name: string): MessageCommandBuilder {
   return new MessageCommandBuilder(name);
 }
 
+/** An invocation of the Entry Point, as Discord sends it when the app answers (`handler` is a function). */
+export function entryPoint(name: string): EntryPointBuilder {
+  return new EntryPointBuilder(name);
+}
+
 /** A click on a component with `customId`; `.values([..])` makes it a select. */
 export function component(customId: string): ComponentBuilder {
   return new ComponentBuilder(customId);
@@ -406,4 +424,4 @@ export function modalSubmit(customId: string): ModalSubmitBuilder {
   return new ModalSubmitBuilder(customId);
 }
 
-export type { AutocompleteBuilder, ChatInputBuilder, ComponentBuilder, InteractionBuilder, MessageCommandBuilder, ModalSubmitBuilder, UserCommandBuilder };
+export type { AutocompleteBuilder, ChatInputBuilder, ComponentBuilder, EntryPointBuilder, InteractionBuilder, MessageCommandBuilder, ModalSubmitBuilder, UserCommandBuilder };
