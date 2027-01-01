@@ -1,46 +1,127 @@
 name: Release
 
-# On main: with pending changesets, opens (or updates) a "Version Packages" PR. Once it is merged,
-# `changeset publish` publishes every package whose version npm lacks, with provenance, and the
-# action pushes a tag and creates one GitHub release per published package (notes from its
-# CHANGELOG.md).
-# Auth: npm trusted publishing (OIDC), a publisher per package for this workflow with "allow
-# publish" on. Also needs "Allow GitHub Actions to create and approve pull requests" in
-# Settings > Actions > General.
+# Every push to main, in order: CI; then, with pending changesets, open (or update) the "Version
+# Packages" PR, or, once that is merged, publish every package whose version npm lacks; then deploy
+# composurejs's own bot. A job runs only when the ones it needs passed, so nothing is published or
+# deployed from a commit that failed CI.
+#
+# Publishing is split so that the job which may publish does nothing else: `pack` builds the
+# tarballs without any credentials, `publish` uploads exactly those. Only `publish` may ask npm for
+# a token (trusted publishing, OIDC), and it waits for the `npm` environment's approval. npm's
+# trusted publisher settings name this file and that environment, so neither can be renamed alone.
+# The settings on GitHub and npm this relies on are listed in CONTRIBUTING.md.
 on:
   push:
     branches: [main]
 
-concurrency: ${{ github.workflow }}-${{ github.ref }}
+# One push at a time, in order: an older commit must never publish or deploy after a newer one.
+concurrency: release
 
 permissions:
-  contents: write
-  pull-requests: write
-  id-token: write
+  contents: read
 
 jobs:
-  release:
+  ci:
+    uses: ./.github/workflows/ci.yml
+
+  # What this commit needs: `version` (changesets are pending), `publish` or `none`.
+  plan:
+    needs: ci
     runs-on: ubuntu-latest
+    outputs:
+      mode: ${{ steps.mode.outputs.mode }}
+      publish-plan-artifact-id: ${{ steps.mode.outputs.publish-plan-artifact-id }}
     steps:
-      - uses: actions/checkout@v5
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      # The Version Packages PR gets no CI run (GITHUB_TOKEN opened it), so check before publishing.
-      - run: node scripts/check-versions.mjs
-      # Builds every package, so the publish ships fresh dist.
-      - run: pnpm test
-      - uses: changesets/action@v2
+      - id: mode
+        uses: changesets/action/select-mode@8e7ff653316c02f4d48119ea3c54515d9625d65a # v2.2.0
+
+  version:
+    needs: plan
+    if: needs.plan.outputs.mode == 'version'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
-          version-script: pnpm version-packages
-          publish-script: pnpm changeset publish
+          node-version: 24
+          package-manager-cache: false
+      - run: pnpm install --frozen-lockfile
+      - uses: changesets/action/version@8e7ff653316c02f4d48119ea3c54515d9625d65a # v2.2.0
+        with:
+          script: pnpm version-packages
           pr-title: Version Packages
           commit-message: Version Packages
-          create-github-releases: true
         env:
           # @changesets/changelog-github reads it to link each entry to its PR and author.
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # The tarballs to publish. No cache: nothing another run wrote goes into them.
+  pack:
+    needs: plan
+    if: needs.plan.outputs.mode == 'publish'
+    runs-on: ubuntu-latest
+    outputs:
+      pack-dir-artifact-id: ${{ steps.pack.outputs.pack-dir-artifact-id }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - id: pack
+        uses: changesets/action/pack@8e7ff653316c02f4d48119ea3c54515d9625d65a # v2.2.0
+        with:
+          publish-plan-artifact-id: ${{ needs.plan.outputs.publish-plan-artifact-id }}
+
+  # Publishes the tarballs with provenance, pushes a tag and creates a GitHub release per package
+  # (notes from its CHANGELOG.md). Runs no code of this repository, and only the root's own
+  # dependencies (the Changesets CLI), without their install scripts.
+  publish:
+    needs: pack
+    runs-on: ubuntu-latest
+    environment: npm
+    permissions:
+      contents: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: pnpm install --frozen-lockfile --ignore-scripts --filter composurejs-monorepo
+      - uses: changesets/action/publish@8e7ff653316c02f4d48119ea3c54515d9625d65a # v2.2.0
+        with:
+          pack-dir-artifact-id: ${{ needs.pack.outputs.pack-dir-artifact-id }}
+        env:
           NPM_CONFIG_PROVENANCE: true
+          PNPM_CONFIG_PROVENANCE: true
+
+  # Once per push. A commit that publishes deploys after it did, so /about never shows a version
+  # that is not on npm.
+  bot:
+    needs: [plan, publish]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.plan.outputs.mode != 'publish' || needs.publish.result == 'success') }}
+    uses: ./.github/workflows/bot.yml
+    secrets: inherit
