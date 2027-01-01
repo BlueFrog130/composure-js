@@ -11,7 +11,7 @@ import { elapsed, sleep as wait, StageError, withinLimit } from "./stage.ts";
 import type { Tunnel } from "./tunnel.ts";
 
 /** The application fields pointed at the tunnel, each to this path under its URL. */
-const ENDPOINT_FIELDS = { interactions_endpoint_url: "/interactions" } satisfies Record<string, string>;
+export const ENDPOINT_FIELDS = { interactions_endpoint_url: "/interactions" } satisfies Record<string, string>;
 
 /** The probe must get its 401 within this. */
 const PROBE_LIMIT = 30_000;

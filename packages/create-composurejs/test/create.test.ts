@@ -97,7 +97,8 @@ describe("generate", () => {
       expect(files[path], path).toContain(".env.production.local");
       expect(files[path], path).not.toMatch(/\.dev\.vars|COMPOSURE_DEV_/);
     }
-    expect(files[".gitignore"]).not.toContain(".dev.vars");
+    // Unused, but Wrangler's own docs put secrets there.
+    expect(files[".gitignore"]!.split("\n")).toContain(".dev.vars*");
     // How to fill dev in after skipping the questions.
     expect(files["README.md"]).toMatch(/dev: \{ application: "<id>", guild: "<id>" \}/);
     const start = JSON.parse(files["package.json"]!).scripts.start;

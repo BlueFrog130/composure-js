@@ -2,7 +2,7 @@
 // (rate-limits.ts), and a 429 is still waited out; a wait longer than `maxRateLimitWait` throws
 // instead. Requests that are safe to repeat (not POST) are retried on network errors, timeouts and 5xx.
 import type { Upload } from "../components.ts";
-import { DiscordApiError, RateLimitedError, RequestTimeoutError } from "../errors.ts";
+import { DiscordApiError, RateLimitedError, RequestTimeoutError, TransportError } from "../errors.ts";
 import { defaultLogger, type Logger } from "../log.ts";
 import { DISCORD_API, fetchTransport, formData, type Transport } from "../transport.ts";
 import { POLL, Turn } from "./rate-limits.ts";
@@ -124,6 +124,7 @@ export class RestClient {
   /** Sends the request in its turn, again after a 429 or a failure worth a retry. */
   async #attempts<O extends Op>(route: Route<O>, template: string, url: string, init: Init, turn: Turn): Promise<ResponseBody<O>> {
     const repeatable = route.method !== "POST";
+    const failed = (error: unknown) => transportError(template, error, init.params);
     let limited = 0;
     let retries = 0;
 
@@ -151,7 +152,7 @@ export class RestClient {
       let response: Response;
       let text: string;
       try {
-        [response, text] = await this.#send(url, { method: route.method, headers, ...(body !== undefined && { body }) }, template, turn);
+        [response, text] = await this.#send(url, { method: route.method, headers, ...(body !== undefined && { body }) }, template, turn, failed);
       } catch (error) {
         const delay = RETRY_DELAYS[retries];
         if (!repeatable || delay === undefined) throw error;
@@ -193,7 +194,7 @@ export class RestClient {
    * One attempt: the response and its body, both bounded by the timeout, since a body can stall too.
    * The signal aborts `fetch`; the race covers Transports that ignore it.
    */
-  async #send(url: string, init: globalThis.RequestInit, template: string, turn: Turn): Promise<[Response, string]> {
+  async #send(url: string, init: globalThis.RequestInit, template: string, turn: Turn, failed: (error: unknown) => TransportError): Promise<[Response, string]> {
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     const timedOut = new Promise<never>((_, reject) => {
@@ -208,7 +209,8 @@ export class RestClient {
       return [response, await Promise.race([response.text(), timedOut])];
     } catch (error) {
       turn.done();
-      throw error;
+      // Only the timeout aborts; a Transport may reject on that before `timedOut` does.
+      throw controller.signal.aborted ? new RequestTimeoutError(template, this.#timeout) : failed(error);
     } finally {
       clearTimeout(timer);
     }
@@ -226,6 +228,8 @@ function fillPath(template: string, params: Record<string, string>): string {
   return template.replace(/\{(\w+)\}/g, (_, name: string) => {
     const value = params[name];
     if (value === undefined) throw new Error(`Missing path parameter "${name}" for ${template}`);
+    // Not escaped by encodeURIComponent: each resolves to another path, so another endpoint.
+    if (/^\.{0,2}$/.test(value)) throw new Error(`Path parameter "${name}" is ${JSON.stringify(value)} for ${template}`);
     return encodeURIComponent(value);
   });
 }
@@ -235,6 +239,20 @@ function queryString(query: Init["query"]): string {
   // A list repeats its name, the OpenAPI default, which Discord's spec never overrides.
   const entries = Object.entries(query).flatMap(([name, value]) => (value === undefined ? [] : [value].flat().map((v) => [name, String(v)])));
   return entries.length > 0 ? `?${new URLSearchParams(entries)}` : "";
+}
+
+/**
+ * What the Transport threw as a {@link TransportError}, leaving out whatever may hold the URL (it can
+ * hold the Interaction token): Bun puts it in `path`, workerd in some messages.
+ */
+function transportError(route: string, error: unknown, params: Record<string, string> = {}): TransportError {
+  const tokens = Object.keys(params).filter((name) => name.endsWith("_token"));
+  const safe = (text: unknown) => (typeof text === "string" && !text.includes("/") && !tokens.some((name) => text.includes(params[name]!)) ? text : undefined);
+  const thrown = (error ?? {}) as Partial<Error> & { code?: unknown };
+  // Node's fetch keeps the reason on the cause.
+  const cause = (thrown.cause ?? {}) as typeof thrown;
+  const message = [safe(thrown.name) ?? "Error", safe(thrown.message), safe(cause.message)].filter(Boolean).join(": ");
+  return new TransportError(route, safe(thrown.code) ?? safe(cause.code), message);
 }
 
 function parseJson(text: string): unknown {

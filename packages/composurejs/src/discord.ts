@@ -39,6 +39,7 @@ export const CommandType = {
   ChatInput: 1,
   User: 2,
   Message: 3,
+  PrimaryEntryPoint: 4,
 } as const;
 
 export const ResponseType = {
@@ -49,6 +50,7 @@ export const ResponseType = {
   UpdateMessage: 7,
   ApplicationCommandAutocompleteResult: 8,
   Modal: 9,
+  LaunchActivity: 12,
 } as const;
 
 export const MessageFlags = {

@@ -91,6 +91,29 @@ export const quote = messageCommand({ name: "Quote", handler: (c, message) => `>
 
 They appear under right-click → Apps, and get the clicked user or message.
 
+## Activities
+
+An app with [Activities](https://discord.com/developers/docs/activities/overview) enabled has one Entry Point: the Command that opens its Activity from Discord's App Launcher.
+
+```tsx twoslash
+import { App, entryPoint } from "composurejs"
+declare const openNow: () => boolean
+// ---cut---
+export const launch = entryPoint({
+  name: "Launch",
+  description: "Play together",
+  handler: (c) => (openNow() ? c.launchActivity() : c.ephemeral("Back at 8!")),
+})
+
+export const app = new App().command(launch)
+```
+
+- With a function, the bot answers: with `c.launchActivity()`, or anything else a handler can return. With `handler: "discord"`, Discord launches the Activity and posts a message about it without asking the bot.
+- It is always global, so it takes no `scope` and is left out of [dev Sync](./local-dev#options) and `--guild`. To try it, sync the Dev Application with `composure sync --mode development`.
+- Discord creates an Entry Point named "Launch" by itself when you enable Activities. If your App defines none, Sync keeps that one. If it does, yours replaces it.
+
+`c.launchActivity()` also answers any other Command, a click or a modal submit. Like a modal, an Activity cannot launch after a [deferral](./deferring#auto-defer).
+
 ## Where a Command is available
 
 | Setting | Meaning |

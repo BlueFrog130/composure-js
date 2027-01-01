@@ -47,8 +47,15 @@ pnpm exec composure sync --check     # CI: exit 2 when Discord is out of date
 pnpm exec composure sync --yes       # CI deploy: apply without asking
 ```
 
-It loads `src/app.tsx` (or `--app`) through Vite and compares each Command, by name and type, with what Discord stores, ignoring the defaults Discord fills in. It then shows a plan of creates, updates and deletes. Commands Discord has that your code doesn't are deleted. It needs `DISCORD_TOKEN`: production's, from the environment or `.env.production.local`, which wins over `.env.local` in production mode, the default. `--mode development` skips `.env.production.local`, so it syncs with the Dev Application's token from `.env.local`. In production mode, when `DISCORD_TOKEN` is set in neither the environment nor `.env.production.local`, the one from `.env.local` is used, with a warning.
+It loads your App through Vite (`--app`, else what `composure({ app })` in your Vite config says, else `src/app.tsx`) and compares each Command, by name and type, with what Discord stores, ignoring the defaults Discord fills in. It then shows a plan of creates, updates and deletes. Commands Discord has that your code doesn't are deleted. It needs `DISCORD_TOKEN`: production's, from the environment or `.env.production.local`, which wins over `.env.local` in production mode, the default. `--mode development` skips `.env.production.local`, so it syncs with the Dev Application's token from `.env.local`. In production mode, when `DISCORD_TOKEN` is set in neither the environment nor `.env.production.local`, the one from `.env.local` is used, with a warning.
+
+From your Vite config Sync reads `root`, `resolve` (aliases), `define` and `composure({ app })`, for `--mode`. Other plugins don't run, so modules your Commands import must not need them.
+
+The plan may carry notes, which change nothing by themselves (`--check` still exits 0):
+
+- **An Entry Point is kept.** Discord creates one when you enable [Activities](./commands#activities). It is never deleted.
+- **A Command is limited to some `contexts` or `integrationTypes` on Discord, but the code sets none.** Discord fills these in when they are missing, so Sync leaves them alone. To change them, set them in the code.
 
 ### Scopes
 
-Commands with `scope: "dev"` go to the guilds listed in `COMPOSURE_SCOPE_DEV=<id>,<id>` instead of globally. Every listed guild is synced, so removing a guild's last Command clears it; guilds no scope lists are never touched. `--guild <id>` sends every Command to one guild, to try a build out.
+Commands with `scope: "dev"` go to the guilds listed in `COMPOSURE_SCOPE_DEV=<id>,<id>` instead of globally. Every listed guild is synced, so removing a guild's last Command clears it; guilds no scope lists are never touched. `--guild <id>` sends every Command except the [Entry Point](./commands#activities) to one guild, to try a build out.

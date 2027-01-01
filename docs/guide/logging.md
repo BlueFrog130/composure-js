@@ -45,7 +45,7 @@ const app = new App({ logger: { level: "debug", format: "json" } })
 ```
 
 - `object` (the default on Workers) makes one console call with an object, which Workers Logs indexes by field.
-- `pretty` (the default elsewhere) writes `LEVEL msg key=value`, then error stacks. It's made for reading in a terminal.
+- `pretty` (the default elsewhere) writes `LEVEL msg key=value`, then error stacks. It's made for reading in a terminal, and escapes control characters (`\u001b`).
 - `json` writes one JSON line with `time` and `level`, for log pipelines on Node and Bun.
 
 `createLogger(options)` builds the same logger for use outside the App. `fields` adds fields to every entry, for example `{ service: "bot" }`.

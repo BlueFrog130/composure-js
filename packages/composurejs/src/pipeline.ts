@@ -201,6 +201,8 @@ async function deliver<E extends Env>(c: Context<E>, answer: Answer, sent: Sent)
       return void (await c.client.editOriginal(messageBody(data, files)));
     case ResponseType.Modal:
       throw new ResponseError("A modal cannot open after Auto Defer deferred the Interaction: open it before other slow work, or set autoDefer: false");
+    case ResponseType.LaunchActivity:
+      throw new ResponseError("An Activity cannot launch after Auto Defer deferred the Interaction: launch it before other slow work, or set autoDefer: false");
   }
   throw new ResponseError(`An answer of type ${response.type} cannot follow Auto Defer`);
 }
@@ -336,6 +338,9 @@ async function runDeferred<E extends Env>(built: Built<E>, c: Context<E>, deferr
       throw new ResponseError("Ephemerality is decided when deferring, as Discord fixes it then: c.defer(work, { ephemeral: true })");
     }
     if (isDeferred(output)) throw new ResponseError("Deferred work cannot defer again");
+    if ((output as { type?: unknown } | undefined)?.type === ResponseType.LaunchActivity) {
+      throw new ResponseError("An Activity cannot launch after c.defer or c.deferUpdate: return c.launchActivity() from the handler itself");
+    }
     const body = await toMessageBody(output, { route: c[ROUTE] });
     if (sent.kind === "update" && deferred.kind === "message") {
       // c.defer from a click after Auto Defer acknowledged it as an update: the answer is a new message.
@@ -431,6 +436,8 @@ function invokeCommand<E extends Env>(command: AnyCommand<E>, c: Context<E, APIA
       if (!target) throw new InvalidOptionsError(`Message Command "${command.name}" has no resolved target message`);
       return command.handler(c as never, target);
     }
+    case "entryPoint":
+      return command.handler(c as never);
   }
 }
 

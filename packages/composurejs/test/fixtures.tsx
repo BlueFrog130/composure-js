@@ -1,6 +1,25 @@
 // Signed regression fixtures: Interaction shapes as Discord sends them, each with the status
 // and JSON the regression App must answer with. Replayed over app.fetch and the Default Server.
-import { App, Button, command, Container, File, group, Label, messageCommand, named, Modal, option, Row, Text, TextInput, upload, userCommand, UserError } from "composurejs";
+import {
+  App,
+  Button,
+  command,
+  Container,
+  entryPoint,
+  File,
+  group,
+  Label,
+  messageCommand,
+  named,
+  Modal,
+  option,
+  Row,
+  Text,
+  TextInput,
+  upload,
+  userCommand,
+  UserError,
+} from "composurejs";
 import { TestKey } from "composurejs/testing";
 
 const SEED = new Uint8Array(32).fill(7);
@@ -105,6 +124,7 @@ export const regressionApp = new App({ transport: async () => new Response(null,
   .events(() => {})
   .command(userCommand({ name: "High five", handler: (_c, target) => `high five ${target.displayName}` }))
   .command(messageCommand({ name: "Quote", handler: (_c, message) => `> ${message.content}` }))
+  .command(entryPoint({ name: "Launch", handler: (c) => c.launchActivity() }))
   .command(command({ name: "export", description: "File", handler: () => <File src={upload("a.txt", "hi")} /> }))
   .command(
     command({
@@ -275,6 +295,12 @@ export const cases: Case[] = [
     }),
     status: 200,
     response: message("high five Bobby"),
+  },
+  {
+    name: "entry point",
+    body: json({ ...base, ...inGuild, id: "900000000000000016", type: 2, data: { id: "800000000000000004", name: "Launch", type: 4 } }),
+    status: 200,
+    response: { type: 12 },
   },
   {
     name: "message command",
