@@ -1,30 +1,18 @@
 // The request pipeline every platform shares (ADR 0007). An entry only maps a platform call to it.
-import type {
-  APIApplicationCommandAutocompleteInteraction,
-  APIApplicationCommandInteractionDataBasicOption,
-  APIApplicationCommandInteractionDataOption,
-  APIApplicationCommandInteraction,
-  APIInteractionDataResolved,
-  APIMessage,
-} from "discord-api-types/v10";
 import { type App, type Built, internals } from "./app.ts";
-import type { AnyCommand, AutoDeferSetting, Command, Group } from "./command.ts";
+import { prefixOf } from "./codec.ts";
 import { Context, ROUTE } from "./context.ts";
 import type { Credentials } from "./credentials.ts";
+import { autoDeferOf, deliver, raceTimer, reportFailure, runDeferred, type Sent, TIMED_OUT } from "./defer.ts";
 import { type Interaction, type InteractionResponse, InteractionType, MessageFlags, ResponseType } from "./discord.ts";
-import { FAIL, prefixOf, splitRoute } from "./codec.ts";
-import { DiscordApiError, InvalidOptionsError, ResponseError, UnknownCommandError, UserError } from "./errors.ts";
+import { dispatch, NO_CHOICES } from "./dispatch.ts";
+import { GENERIC_ERROR_MESSAGE, renderError } from "./error-renderer.ts";
+import { DiscordApiError } from "./errors.ts";
 import { decodeEvent, EventContext } from "./events.ts";
-import { dispatchHandler } from "./handlers.ts";
-import { isNode } from "./jsx/node.ts";
 import { type Logger, serializeError, withFields } from "./log.ts";
-import { runChain } from "./middleware.ts";
-import { type Choice, OptionType, resolveOptions, resolveUser } from "./options.ts";
-import { LIMITS } from "./jsx/render.ts";
-import { type Answer, type Deferred, Ephemeral, isDeferred, type Output, rerendered, toAnswer, unwrapEphemeral, unwrapReply } from "./response.ts";
+import { type Answer, Ephemeral, toAnswer } from "./response.ts";
 import type { RestOptions } from "./rest/client.ts";
 import { InteractionClient } from "./rest/interaction.ts";
-import { messageBody, toMessageBody } from "./rest/message.ts";
 import type { Transport } from "./transport.ts";
 import type { BindingsOf, DataOf, Env, Platform } from "./types.ts";
 import { SIGNATURE_HEADER, TIMESTAMP_HEADER, verifySignature } from "./verify.ts";
@@ -32,12 +20,7 @@ import { SIGNATURE_HEADER, TIMESTAMP_HEADER, verifySignature } from "./verify.ts
 /** Largest accepted request body; larger ones are answered 413. */
 export const MAX_BODY_BYTES = 1024 * 1024;
 
-export const GENERIC_ERROR_MESSAGE = "Something went wrong.";
-export const OUTDATED_MESSAGE = "This message is outdated.";
-
 const decoder = new TextDecoder();
-
-const NO_CHOICES: InteractionResponse = { type: ResponseType.ApplicationCommandAutocompleteResult, data: { choices: [] } };
 
 export interface HandleOptions<E extends Env> {
   credentials: Credentials;
@@ -88,55 +71,6 @@ export async function handleInteraction<E extends Env>(app: App<E>, request: Req
   return Response.json(answer.response);
 }
 
-/** What an Auto Defer sends: a loading reply (type 5, maybe ephemeral) or an acknowledged update (type 6). */
-interface Sent {
-  kind: "message" | "update";
-  ephemeral: boolean;
-}
-
-const TIMED_OUT = Symbol("composurejs.timedOut");
-const AUTO_DEFER_PUBLIC = 'A public Auto Defer was answered ephemerally; set autoDefer: "ephemeral" on the Command';
-
-async function raceTimer<T>(promise: Promise<T>, ms: number): Promise<T | typeof TIMED_OUT> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeout = new Promise<typeof TIMED_OUT>((resolve) => (timer = setTimeout(resolve, ms, TIMED_OUT)));
-  try {
-    return await Promise.race([promise, timeout]);
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-/**
- * Whether this Interaction gets Auto Defer, how long to wait, and what deferring sends (ADR 0027).
- * Commands, clicks and modal submits; never Ping or autocomplete, which cannot be deferred.
- */
-function autoDeferOf<E extends Env>(built: Built<E>, interaction: Interaction, receivedAt: number): { wait: number; sent: Sent } | undefined {
-  if (built.autoDeferAfter === undefined) return undefined;
-  let setting: AutoDeferSetting | undefined;
-  let kind: Sent["kind"];
-  switch (interaction.type) {
-    case InteractionType.ApplicationCommand: {
-      const command = built.commands.get(`${interaction.data.type}:${interaction.data.name}`)?.command;
-      const leaf = command?.kind === "group" ? findLeaf(command, (interaction.data as CommandData).options)?.leaf : undefined;
-      setting = leaf?.autoDefer ?? command?.autoDefer;
-      kind = "message";
-      break;
-    }
-    case InteractionType.MessageComponent:
-    case InteractionType.ModalSubmit: {
-      const { route } = splitRoute(interaction.data.custom_id);
-      setting = route === undefined ? undefined : built.routes.get(route)?.command.autoDefer;
-      kind = interaction.type === InteractionType.MessageComponent || ("message" in interaction && interaction.message !== undefined) ? "update" : "message";
-      break;
-    }
-    default:
-      return undefined;
-  }
-  if (setting === false) return undefined;
-  return { wait: Math.max(0, built.autoDeferAfter - (Date.now() - receivedAt)), sent: { kind, ephemeral: kind === "message" && setting === "ephemeral" } };
-}
-
 /**
  * The handler is still running past the threshold: answer with the deferral now, and deliver its
  * answer as Background Work once it has one (ADR 0027).
@@ -173,47 +107,6 @@ async function autoDeferred<E extends Env>(
   const answered = await sendThroughCallback(log, interaction, { response, files: [] }, client);
   if (answered.status === 202) await work;
   return answered;
-}
-
-/** Delivers an answer rendered after its Interaction was deferred: edits the original, or follows up. */
-async function deliver<E extends Env>(c: Context<E>, answer: Answer, sent: Sent): Promise<void> {
-  const { response, files } = answer;
-  const data: Record<string, unknown> = { ...(response as { data?: Record<string, unknown> }).data };
-  const flags = (data.flags as number | undefined) ?? 0;
-  switch (response.type) {
-    case ResponseType.ChannelMessageWithSource: {
-      const ephemeral = (flags & MessageFlags.Ephemeral) !== 0;
-      // A new message from a click (c.reply): the clicked message stays as it is.
-      if (sent.kind === "update") return void (await c.client.followup(messageBody(data, files)));
-      if (ephemeral && !sent.ephemeral) {
-        // Discord fixed the loading reply as public; a private answer replaces it.
-        c.log.warn({ msg: AUTO_DEFER_PUBLIC });
-        await c.client.deleteOriginal();
-        return void (await c.client.followup(messageBody(data, files)));
-      }
-      // Edits cannot change ephemerality: the loading reply already fixed it.
-      const kept = flags & ~MessageFlags.Ephemeral;
-      if (kept) data.flags = kept;
-      else delete data.flags;
-      return void (await c.client.editOriginal(messageBody(data, files)));
-    }
-    case ResponseType.UpdateMessage:
-      return void (await c.client.editOriginal(messageBody(data, files)));
-    case ResponseType.Modal:
-      throw new ResponseError("A modal cannot open after Auto Defer deferred the Interaction: open it before other slow work, or set autoDefer: false");
-  }
-  throw new ResponseError(`An answer of type ${response.type} cannot follow Auto Defer`);
-}
-
-/** The Error Renderer's output for work that failed after deferring: edits the loading reply, else an ephemeral follow-up. */
-async function reportFailure<E extends Env>(built: Built<E>, c: Context<E>, error: unknown, sent: Sent): Promise<void> {
-  try {
-    const [output] = unwrapEphemeral(await errorOutput(built, error, c));
-    if (sent.kind === "update") await c.client.followup(Ephemeral(output));
-    else await c.client.editOriginal(await toMessageBody(output as never, { route: c[ROUTE] }));
-  } catch (reportError) {
-    c.log.error({ msg: "Reporting failed deferred work failed", error: serializeError(reportError) });
-  }
 }
 
 function restOptions<E extends Env>(built: Built<E>, options: HandleOptions<E>, logger: Logger): RestOptions {
@@ -320,197 +213,6 @@ async function answerInteraction<E extends Env>(
     }
     return { answer: await renderError(built, error, c), c };
   }
-}
-
-/**
- * Background Work of a Deferred Response: run the work, then edit the original (the deferred
- * reply, or the component's message for deferUpdate). On failure the Error Renderer's output
- * edits the original, or for deferUpdate goes out as an ephemeral follow-up, so the component's
- * message keeps its state (composure-rs ADR 0006). `sent` is what Discord was answered with, which
- * differs from what the work asked for when Auto Defer answered first (ADR 0027).
- */
-async function runDeferred<E extends Env>(built: Built<E>, c: Context<E>, deferred: Deferred, sent: Sent = deferred): Promise<void> {
-  try {
-    const [output, ephemeral] = unwrapEphemeral(await deferred.run());
-    if (ephemeral && !deferred.ephemeral) {
-      throw new ResponseError("Ephemerality is decided when deferring, as Discord fixes it then: c.defer(work, { ephemeral: true })");
-    }
-    if (isDeferred(output)) throw new ResponseError("Deferred work cannot defer again");
-    const body = await toMessageBody(output, { route: c[ROUTE] });
-    if (sent.kind === "update" && deferred.kind === "message") {
-      // c.defer from a click after Auto Defer acknowledged it as an update: the answer is a new message.
-      await c.client.followup(
-        deferred.ephemeral ? messageBody({ ...body.json, flags: ((body.json.flags as number | undefined) ?? 0) | MessageFlags.Ephemeral }, body.files) : body,
-      );
-    } else if (deferred.ephemeral && !sent.ephemeral && sent.kind === "message") {
-      c.log.warn({ msg: AUTO_DEFER_PUBLIC });
-      await c.client.deleteOriginal();
-      await c.client.followup(messageBody({ ...body.json, flags: ((body.json.flags as number | undefined) ?? 0) | MessageFlags.Ephemeral }, body.files));
-    } else await c.client.editOriginal(body);
-  } catch (error) {
-    await reportFailure(built, c, error, sent);
-  }
-}
-
-function dispatch<E extends Env>(built: Built<E>, c: Context<E>): Promise<Output> {
-  const interaction = c.interaction;
-  switch (interaction.type) {
-    case InteractionType.ApplicationCommand: {
-      const entry = built.commands.get(`${interaction.data.type}:${interaction.data.name}`);
-      if (!entry) {
-        return runChain(built.middleware, c, () => {
-          throw new UnknownCommandError(interaction.data.name);
-        });
-      }
-      c[ROUTE] = entry.route;
-      return runChain(entry.chain, c, () => invokeCommand(entry.command, c as Context<E, APIApplicationCommandInteraction>));
-    }
-    case InteractionType.ApplicationCommandAutocomplete: {
-      const entry = built.commands.get(`${interaction.data.type}:${interaction.data.name}`);
-      return runChain(entry?.chain ?? built.middleware, c, () => (entry ? autocomplete(entry.command, c as Context<E, APIApplicationCommandAutocompleteInteraction>) : NO_CHOICES));
-    }
-    case InteractionType.MessageComponent:
-    case InteractionType.ModalSubmit: {
-      // A click runs the middleware of the Command that rendered the handler, its Owning Route
-      // (ADR 0026); one that no longer exists gets the Fallback, never a shorter chain.
-      const { route, customId } = splitRoute(interaction.data.custom_id);
-      const entry = route === undefined ? undefined : built.routes.get(route);
-      if (entry) c[ROUTE] = entry.route;
-      return runChain(entry?.chain ?? built.middleware, c, async () => {
-        const output = route !== undefined && !entry ? FAIL : await dispatchHandler(c, customId);
-        if (output === FAIL) {
-          // An unknown handler id or route, or captures that no longer decode: the Fallback (ADR 0015).
-          c.log.debug({ msg: "Fallback" });
-          return Ephemeral(OUTDATED_MESSAGE);
-        }
-        return rerender(output, interaction);
-      });
-    }
-    default:
-      // A kind this version does not know (ADR 0003): answer, never crash.
-      c.log.warn({ msg: "Unknown interaction type" });
-      return runChain(built.middleware, c, () => Ephemeral(GENERIC_ERROR_MESSAGE));
-  }
-}
-
-/** Command data of any command type, read field by field. */
-interface CommandData {
-  options?: APIApplicationCommandInteractionDataOption[];
-  resolved?: APIInteractionDataResolved & { messages?: Record<string, APIMessage> };
-  target_id?: string;
-}
-
-/**
- * Markup returned from a click (or from a modal opened by one) updates that message; `c.reply(..)`
- * and `c.ephemeral(..)` answer with a new one, as does anything answering a modal opened by a Command.
- */
-function rerender(output: Output, interaction: Interaction): Output {
-  const [inner, reply] = unwrapReply(output);
-  if (reply) return inner;
-  const fromMessage =
-    interaction.type === InteractionType.MessageComponent || (interaction.type === InteractionType.ModalSubmit && "message" in interaction && interaction.message !== undefined);
-  return fromMessage && (isNode(output) || output instanceof Promise) ? rerendered(output) : output;
-}
-
-function invokeCommand<E extends Env>(command: AnyCommand<E>, c: Context<E, APIApplicationCommandInteraction>) {
-  const data = c.interaction.data as CommandData;
-  switch (command.kind) {
-    case "command":
-    case "group": {
-      const found = findLeaf(command, data.options);
-      if (!found) throw new InvalidOptionsError(`No subcommand of "/${command.name}" matches the Interaction`);
-      return found.leaf.handler(c as never, resolveOptions(found.leaf.options, found.options, data.resolved) as never);
-    }
-    case "user": {
-      const target = data.target_id ? resolveUser(data.target_id, data.resolved) : undefined;
-      if (!target) throw new InvalidOptionsError(`User Command "${command.name}" has no resolved target user`);
-      return command.handler(c as never, target);
-    }
-    case "message": {
-      const target = data.target_id ? data.resolved?.messages?.[data.target_id] : undefined;
-      if (!target) throw new InvalidOptionsError(`Message Command "${command.name}" has no resolved target message`);
-      return command.handler(c as never, target);
-    }
-  }
-}
-
-interface Leaf<E extends Env> {
-  leaf: Command<E>;
-  options: APIApplicationCommandInteractionDataBasicOption[] | undefined;
-}
-
-/** The Command a Group's Interaction addresses, with that Command's raw Options. */
-function findLeaf<E extends Env>(command: Command<E> | Group<E>, options: APIApplicationCommandInteractionDataOption[] | undefined): Leaf<E> | undefined {
-  if (command.kind === "command") return { leaf: command, options: options as APIApplicationCommandInteractionDataBasicOption[] | undefined };
-  const first = options?.[0];
-  const sub = first && command.subcommands.find((s) => s.name === first.name);
-  if (!first || !sub) return undefined;
-  if (first.type === OptionType.SubcommandGroup && sub.kind === "group") return findLeaf(sub, first.options);
-  if (first.type === OptionType.Subcommand && sub.kind === "command") return { leaf: sub, options: first.options };
-  return undefined;
-}
-
-async function autocomplete<E extends Env>(command: AnyCommand<E>, c: Context<E, APIApplicationCommandAutocompleteInteraction>): Promise<Output> {
-  if (command.kind !== "command" && command.kind !== "group") return NO_CHOICES;
-  const found = findLeaf(command, c.interaction.data.options as APIApplicationCommandInteractionDataOption[]);
-  const focused = found?.options?.find((o) => "focused" in o && o.focused);
-  const handler = found && focused && found.leaf.options[focused.name]?.spec.autocomplete;
-  if (!found || !focused || !handler || !("value" in focused)) return NO_CHOICES;
-
-  const others: Record<string, string | number | boolean> = {};
-  for (const o of found.options ?? []) if (o !== focused && "value" in o) others[o.name] = o.value;
-  const results = await handler(c as never, String(focused.value), others);
-  return { type: ResponseType.ApplicationCommandAutocompleteResult, data: { choices: suggestions(c, results) } };
-}
-
-/**
- * Discord rejects the whole answer for one bad Choice, and the user would see no suggestions
- * without knowing why: over-long names are cut, empty names and over-long values are dropped
- * (logged), and the first 25 are kept.
- */
-function suggestions<E extends Env>(c: Context<E>, results: readonly (Choice | string | number)[]): Choice[] {
-  const out: Choice[] = [];
-  for (const r of results) {
-    if (out.length === LIMITS.selectOptions) break;
-    const { name, value } = typeof r === "object" ? r : { name: String(r), value: r };
-    if (name === "" || (typeof value === "string" && (value === "" || value.length > LIMITS.optionText))) {
-      c.log.warn({ msg: "Autocomplete Choice dropped: names and string values must be 1-100 characters", name: name.slice(0, 40) });
-      continue;
-    }
-    out.push({ name: name.length > LIMITS.optionText ? `${name.slice(0, LIMITS.optionText - 1)}…` : name, value });
-  }
-  return out;
-}
-
-/** The Error Renderer's output, ephemeral; logs every error except User Errors. */
-async function renderError<E extends Env>(built: Built<E>, error: unknown, c: Context<E>): Promise<Answer> {
-  const output = await errorOutput(built, error, c);
-  try {
-    return await toAnswer(Ephemeral(unwrapEphemeral(output)[0]), c.interaction.type, c[ROUTE]);
-  } catch (rendererError) {
-    c.log.error({ msg: "Error Renderer failed", error: serializeError(rendererError) });
-    return toAnswer(Ephemeral(defaultErrorOutput(error)), c.interaction.type);
-  }
-}
-
-/** Logs `error` (User Errors at debug) and asks the Error Renderer what the user sees. */
-async function errorOutput<E extends Env>(built: Built<E>, error: unknown, c: Context<E>): Promise<Output> {
-  const entry = { error: serializeError(error) };
-  if (error instanceof UserError) c.log.debug({ msg: "User Error", ...entry });
-  else if (error instanceof UnknownCommandError) c.log.warn({ msg: "Unknown Command", ...entry });
-  else if (error instanceof InvalidOptionsError) c.log.warn({ msg: "Invalid Options", ...entry });
-  else c.log.error({ msg: "Handler failed", ...entry });
-  try {
-    return built.onError ? await built.onError(error, c) : defaultErrorOutput(error);
-  } catch (rendererError) {
-    c.log.error({ msg: "Error Renderer failed", error: serializeError(rendererError) });
-    return defaultErrorOutput(error);
-  }
-}
-
-/** What the user sees without an Error Renderer: a User Error's message, else a generic one. */
-export function defaultErrorOutput(error: unknown): string {
-  return error instanceof UserError ? error.message : GENERIC_ERROR_MESSAGE;
 }
 
 /**

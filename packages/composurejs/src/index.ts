@@ -49,7 +49,9 @@ export {
   type ResolvedUser,
   type Role,
 } from "./options.ts";
-export { GENERIC_ERROR_MESSAGE, handleEvent, handleInteraction, type HandleOptions, MAX_BODY_BYTES, OUTDATED_MESSAGE } from "./pipeline.ts";
+export { OUTDATED_MESSAGE } from "./dispatch.ts";
+export { GENERIC_ERROR_MESSAGE } from "./error-renderer.ts";
+export { handleEvent, handleInteraction, type HandleOptions, MAX_BODY_BYTES } from "./pipeline.ts";
 export { Ephemeral, type EphemeralOutput, type Output, Reply, Update, type UpdateOutput } from "./response.ts";
 export { LIMITS, render, type Rendered, type RenderedMessage, type RenderedModal } from "./jsx/render.ts";
 export { DISCORD_API, fetchTransport, type Transport } from "./transport.ts";
