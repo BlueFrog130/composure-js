@@ -17,4 +17,5 @@ execFileSync("pnpm", ["dlx", "--package=openapi-typescript@7.13.0", "--package=t
   stdio: "inherit",
   shell: process.platform === "win32",
 });
+await import("./generate-operations.mjs");
 console.log(`Pinned ${repo}@${sha}`);

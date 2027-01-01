@@ -17,3 +17,9 @@ A waiting request sleeps on its own timer and looks at the bucket again, every 5
 The timeout covers the response's body as well as its headers.
 
 **Routes** are one constant each in `src/rest/routes.ts`, marked pure, rather than entries of one `ROUTES` object, which every bundle with Context kept whole (0.8 kB). `ROUTES` is that module's namespace, which bundlers see through.
+
+**Typing the escape hatch.** `route(method, path, operationId)` used to type only the response. Its method and path must now be the operation's, and `request` takes that operation's path parameters, query and body. openapi-typescript's output has no way from an operationId to its path (two operations can have the same shape), so `scripts/generate-operations.mjs` writes that map as types (`src/rest/operations.d.ts`) from the vendored spec. A wrong path is then reported as one string literal against another, and checking the package takes 27% more type instantiations and no noticeable time. Deriving the operation from the path alone, without the operationId, was rejected: the id is what one searches the spec for, and ROUTES already carry it.
+
+**Beside a View.** `createMessage`, `editMessage` and `executeWebhook` take `fields` last, for what a View or text does not write (a reply's `message_reference`, `allowed_mentions`, a webhook's `username`). Accepting `{ view, ...fields }` as a message was rejected: every place that takes a message, responses included, would have to say which fields it allows. Flags add up, since a View brings `IS_COMPONENTS_V2`.
+
+**Where Endpoints differ from the spec.** The spec types lists as nullable and permission sets as numbers. Endpoints return an empty list instead of `null`, and take permission sets as bigints too (`Permission.A | Permission.B`), which the client writes as decimal strings. `bot.request` returns what the spec says.

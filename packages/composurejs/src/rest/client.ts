@@ -6,6 +6,7 @@ import { DiscordApiError, RateLimitedError, RequestTimeoutError } from "../error
 import { defaultLogger, type Logger } from "../log.ts";
 import { DISCORD_API, fetchTransport, formData, type Transport } from "../transport.ts";
 import { POLL, Turn } from "./rate-limits.ts";
+import type { OperationRoutes } from "./operations.d.ts";
 import type { operations } from "./schema.d.ts";
 
 export type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
@@ -13,12 +14,13 @@ export type Op = keyof operations;
 
 /** One Endpoint: method and path template exactly as in Discord's OpenAPI spec, plus its operationId. */
 export interface Route<O extends Op = Op> {
-  readonly method: Method;
-  readonly path: string;
+  readonly method: OperationRoutes[O][0];
+  readonly path: OperationRoutes[O][1];
   readonly op: O;
 }
 
-export function route<O extends Op>(method: Method, path: string, op: O): Route<O> {
+/** Declares an Endpoint by the operationId in Discord's spec, which its method and path must match. */
+export function route<O extends Op>(method: OperationRoutes[O][0], path: OperationRoutes[O][1], op: O): Route<O> {
   return { method, path, op };
 }
 
@@ -35,6 +37,9 @@ export type ResponseBody<O extends Op> = operations[O]["responses"] extends infe
   : never;
 /** The query parameters of operation `O`. */
 export type Query<O extends Op> = operations[O]["parameters"] extends { query?: infer Q } ? { [K in keyof NonNullable<Q>]?: NonNullable<Q>[K] | undefined } : never;
+
+/** The path parameters of operation `O`, by name; `never` when it has none. */
+export type PathParams<O extends Op> = operations[O]["parameters"] extends { path: infer P extends object } ? { [K in keyof P]: string } : never;
 
 export interface RestOptions {
   /** Default `fetch`. Clients with the same Transport (and authorization) share their rate limits, so pass one function, not a new one per client. */
@@ -53,12 +58,15 @@ export interface RestOptions {
   route?: string | undefined;
 }
 
-export interface RequestInit {
+/** What a request to an Endpoint takes, typed from the spec by its operation. */
+export type RequestInit<O extends Op> = RequestInput<O> &
   /** Path parameters by name, as in the template. */
-  params?: Record<string, string>;
-  query?: Record<string, string | number | boolean | undefined> | undefined;
+  ([PathParams<O>] extends [never] ? { params?: undefined } : { params: PathParams<O> });
+
+interface RequestInput<O extends Op> {
+  query?: Query<O> | undefined;
   /** A JSON body. */
-  body?: unknown;
+  body?: RequestBody<O> | undefined;
   /** Files: the body is sent as multipart, `payload_json` plus `files[n]`. */
   files?: readonly Upload[] | undefined;
   /** `X-Audit-Log-Reason`. */
@@ -66,6 +74,10 @@ export interface RequestInit {
   /** A prebuilt multipart body, sent as is. */
   multipart?: FormData | undefined;
 }
+
+/** {@link RequestInit} of any operation. */
+type Init = Omit<RequestInput<Op>, "query" | "body"> & { params?: Record<string, string>; query?: Record<string, QueryValue>; body?: unknown };
+type QueryValue = string | number | boolean | readonly string[] | undefined;
 
 declare const __COMPOSURE_VERSION__: string | undefined;
 const VERSION = typeof __COMPOSURE_VERSION__ === "string" ? __COMPOSURE_VERSION__ : "dev";
@@ -97,7 +109,8 @@ export class RestClient {
   }
 
   /** Sends one request to `route`, decoding the JSON response (`undefined` for 204). */
-  async request<O extends Op>(route: Route<O>, init: RequestInit = {}): Promise<ResponseBody<O>> {
+  async request<O extends Op>(route: Route<O>, ...[typed]: [PathParams<O>] extends [never] ? [init?: RequestInit<O>] : [init: RequestInit<O>]): Promise<ResponseBody<O>> {
+    const init = (typed ?? {}) as Init;
     const template = `${route.method} ${route.path}`;
     const url = this.#base + fillPath(route.path, init.params ?? {}) + queryString(init.query);
     const turn = new Turn(this.#transport, this.#authorization ?? "-", template, init.params);
@@ -109,7 +122,7 @@ export class RestClient {
   }
 
   /** Sends the request in its turn, again after a 429 or a failure worth a retry. */
-  async #attempts<O extends Op>(route: Route<O>, template: string, url: string, init: RequestInit, turn: Turn): Promise<ResponseBody<O>> {
+  async #attempts<O extends Op>(route: Route<O>, template: string, url: string, init: Init, turn: Turn): Promise<ResponseBody<O>> {
     const repeatable = route.method !== "POST";
     let limited = 0;
     let retries = 0;
@@ -131,7 +144,8 @@ export class RestClient {
       else if (init.files?.length) body = formData(init.body ?? {}, init.files);
       else if (init.body !== undefined) {
         headers.set("Content-Type", "application/json");
-        body = JSON.stringify(init.body);
+        // Discord takes permission sets as decimal strings.
+        body = JSON.stringify(init.body, (_, value: unknown) => (typeof value === "bigint" ? String(value) : value));
       }
 
       let response: Response;
@@ -216,10 +230,11 @@ function fillPath(template: string, params: Record<string, string>): string {
   });
 }
 
-function queryString(query: RequestInit["query"]): string {
+function queryString(query: Init["query"]): string {
   if (!query) return "";
-  const entries = Object.entries(query).filter(([, v]) => v !== undefined) as [string, string | number | boolean][];
-  return entries.length > 0 ? `?${new URLSearchParams(entries.map(([k, v]) => [k, String(v)]))}` : "";
+  // A list repeats its name, the OpenAPI default, which Discord's spec never overrides.
+  const entries = Object.entries(query).flatMap(([name, value]) => (value === undefined ? [] : [value].flat().map((v) => [name, String(v)])));
+  return entries.length > 0 ? `?${new URLSearchParams(entries)}` : "";
 }
 
 function parseJson(text: string): unknown {
