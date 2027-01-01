@@ -356,6 +356,47 @@ describe("vite dev", { timeout: 30_000 }, () => {
     expect(logs.join("\n")).not.toContain("dev Sync");
   });
 
+  test("dev Sync: never syncs when dev.application is not the token's application, and says so once", async () => {
+    const { calls, transport } = discord();
+    project({ DISCORD_TOKEN: "t" });
+    const logs: string[] = [];
+    const port = await start({ application: "999999999999999999", guild: GUILD, tunnel: false, transport }, logs);
+    const refusals = () => logs.filter((l) => l.includes(`dev.application (999999999999999999) is not the token's application (${APP_ID}); not syncing its Commands.`)).length;
+    await until(() => refusals() === 1);
+    await edit(appSource("v1", `.command(command({ name: "bye", description: "Bye", handler: () => "bye" }))`), async () => (await ask(port, chatInput("bye"))).text === "bye");
+    await settle(1000);
+    expect(refusals()).toBe(1);
+    expect(calls.map((c) => `${c.method} ${c.path}`)).toEqual(["GET /applications/@me"]);
+  });
+
+  test("dev Sync: a dev.guild that is not a server id is refused before any request", async () => {
+    const { calls, transport } = discord();
+    project({ DISCORD_TOKEN: "t" });
+    const logs: string[] = [];
+    await start({ guild: "my server", tunnel: false, transport }, logs);
+    await until(() => logs.some((l) => l.includes('dev.guild "my server" is not a server id; no dev Sync.')));
+    await settle(300);
+    expect(calls).toEqual([]);
+  });
+
+  test("dev Sync: reads the App with the config's resolve, define and mode", async () => {
+    const { calls, transport } = discord();
+    project(
+      { DISCORD_TOKEN: "t" },
+      `import { App, command } from "composurejs"
+import { description } from "@lib/text"
+export const app = new App().command(command({ name: __NAME__, description: description + import.meta.env.MODE, handler: () => "hi" }))`,
+    );
+    mkdirSync(`${dir}lib`);
+    writeFileSync(`${dir}lib/text.ts`, `export const description: string = "From an alias in "`);
+    const logs: string[] = [];
+    const config = { resolve: { alias: { "@lib": `${dir}lib` } }, define: { __NAME__: JSON.stringify("defined") }, mode: "staging" };
+    await start({ guild: GUILD, tunnel: false, transport }, logs, config);
+    await until(() => calls.some((c) => c.method === "PUT") || logs.some((l) => l.includes("dev Sync failed")));
+    expect(logs.filter((l) => l.includes("failed"))).toEqual([]);
+    expect(calls.find((c) => c.method === "PUT")!.body).toEqual([{ type: 1, name: "defined", description: "From an alias in staging" }]);
+  });
+
   test("dev Sync: a failing Sync is logged, vite dev keeps serving, and the next change syncs again", async () => {
     let failing = true;
     const { calls, transport } = discord([], (request) =>

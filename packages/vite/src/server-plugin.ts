@@ -2,6 +2,7 @@
 // serves the App in `vite dev` (ADR 0031). The App module is `composure()`'s.
 import { createTracker } from "composurejs";
 import { isRunnableDevEnvironment, type Plugin, type UserConfig, type ViteDevServer } from "vite";
+import { PLUGIN_NAME } from "./app-module.ts";
 import { TAG } from "./dev-log.ts";
 import { viteEnv } from "./env.ts";
 import type { ComposureApi } from "./index.ts";
@@ -57,7 +58,7 @@ export function server(options: ServerOptions = {}): Plugin {
 
     configResolved(config) {
       root = config.root;
-      const api = config.plugins.find((p) => p.name === "composurejs")?.api as ComposureApi | undefined;
+      const api = config.plugins.find((p) => p.name === PLUGIN_NAME)?.api as ComposureApi | undefined;
       if (!api) throw new Error("server() serves the App composure() finds: plugins: [composure(), server()]");
       appFile = api.appFile;
     },

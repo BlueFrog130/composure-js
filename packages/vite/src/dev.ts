@@ -42,7 +42,7 @@ export function setupDevLoop(server: ViteDevServer, dev: DevOptions, appFile: st
     log.warn(".env sets DISCORD_TOKEN, and Vite loads .env in every mode: keep the Dev Application's secrets in .env.local and production's in .env.production.local.");
   }
 
-  if (dev.guild) startDevSync(server, { ...log, guild: dev.guild, token: secrets.token, transport: dev.transport, appFile, plugin: hoist });
+  if (dev.guild) startDevSync(server, { ...log, guild: dev.guild, application: dev.application, token: secrets.token, transport: dev.transport, appFile, plugin: hoist });
 
   const setup = tunnelFor(dev.tunnel);
   if (!setup) return;
