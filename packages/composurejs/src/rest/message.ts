@@ -22,7 +22,7 @@ export interface MessageBody {
 
 /** @internal A rendered interaction response's `data` and files as a message body. */
 export function messageBody(json: Record<string, unknown>, files: Upload[]): MessageBody {
-  return { [BODY]: true, json: files.length > 0 ? { ...json, attachments: attachmentsOf(files) } : { ...json }, files };
+  return { [BODY]: true, json: { ...json, ...(files.length > 0 && { attachments: attachmentsOf(files) }) }, files };
 }
 
 export interface MessageBodyOptions {

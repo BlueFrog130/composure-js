@@ -7,8 +7,9 @@ import { type CommandData, leafOf, ownerOf } from "./dispatch.ts";
 import { defaultError, renderError } from "./error-renderer.ts";
 import { DiscordApiError, ResponseError } from "./errors.ts";
 import { isNode } from "./jsx/node.ts";
-import { serializeError } from "./log.ts";
+import { type Logger, serializeError } from "./log.ts";
 import { type Answer, asEphemeral, dataOf, type Deferral, deferralResponse, type Deferred, hasFlag, rerendered, sourceMessage, toAnswer } from "./response.ts";
+import type { InteractionClient } from "./rest/interaction.ts";
 import { messageBody } from "./rest/message.ts";
 import type { Env } from "./types.ts";
 
@@ -18,6 +19,8 @@ export interface Sent {
   kind: Deferral["kind"] | "deleted";
   ephemeral: boolean;
 }
+
+export const REPORT_FAILED = "Reporting failed deferred work failed";
 
 export const TIMED_OUT = Symbol("composurejs.timedOut");
 
@@ -75,7 +78,7 @@ export async function finishDeferred<E extends Env>(built: Built<E>, c: Context<
   if (!deferred && sent.kind !== "deleted" && answer.response.type === deferralResponse({ kind: sent.kind, ephemeral }).type && (sent.ephemeral || !ephemeral)) return;
   try {
     const ready = deferred ? await runWork(c, deferred) : answer;
-    if (ready) await deliver(c, ready, ephemeral, sent);
+    if (ready) await deliver(c.client, c.log, ready, ephemeral, sent);
   } catch (error) {
     await reportFailure(built, c, error, ephemeral, sent);
   }
@@ -101,14 +104,14 @@ async function runWork<E extends Env>(c: Context<E>, deferred: Deferred): Promis
  * The one way an answer reaches the user once its Interaction was deferred. A private answer never
  * goes where others can see it: when the loading reply is public, it is deleted first.
  */
-async function deliver<E extends Env>(c: Context<E>, answer: Answer, ephemeral: boolean, sent: Sent): Promise<void> {
+export async function deliver(client: InteractionClient, log: Logger, answer: Answer, ephemeral: boolean, sent: Sent): Promise<void> {
   const { response, files } = answer;
   const data = dataOf(answer);
   switch (response.type) {
     case ResponseType.ChannelMessageWithSource:
       break;
     case ResponseType.UpdateMessage:
-      await c.client.editOriginal(messageBody(data, files));
+      await client.editOriginal(messageBody(data, files));
       return;
     case ResponseType.Modal:
       throw new ResponseError("A modal cannot open once the Interaction was deferred: open it before other slow work, or set autoDefer: false");
@@ -124,15 +127,15 @@ async function deliver<E extends Env>(c: Context<E>, answer: Answer, ephemeral: 
   const body = messageBody(isPrivate ? asEphemeral(data) : data, files);
   if (sent.kind === "message") {
     if (sent.ephemeral || !isPrivate) {
-      await c.client.editOriginal(body);
+      await client.editOriginal(body);
       return;
     }
-    if (!answer.failed) c.log.warn({ msg: 'A public Auto Defer was answered ephemerally; set autoDefer: "ephemeral" on the Command' });
+    if (!answer.failed) log.warn({ msg: 'A public Auto Defer was answered ephemerally; set autoDefer: "ephemeral" on the Command' });
     // If this fails nothing private is sent: Discord turns a follow-up into an edit of the loading reply.
-    await c.client.deleteOriginal();
+    await client.deleteOriginal();
     sent.kind = "deleted";
   }
-  await c.client.followup(body);
+  await client.followup(body);
 }
 
 /**
@@ -141,8 +144,8 @@ async function deliver<E extends Env>(c: Context<E>, answer: Answer, ephemeral: 
  * (composure-rs ADR 0006).
  */
 async function reportFailure<E extends Env>(built: Built<E>, c: Context<E>, error: unknown, ephemeral: boolean, sent: Sent): Promise<void> {
-  const report = (answer: Answer) => deliver(c, answer, ephemeral || sent.kind !== "message", sent);
-  const failed = (reportError: unknown) => c.log.error({ msg: "Reporting failed deferred work failed", error: serializeError(reportError) });
+  const report = (answer: Answer) => deliver(c.client, c.log, answer, ephemeral || sent.kind !== "message", sent);
+  const failed = (reportError: unknown) => c.log.error({ msg: REPORT_FAILED, error: serializeError(reportError) });
   try {
     await report(await renderError(built, error, c, false));
   } catch (reportError) {

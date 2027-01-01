@@ -99,4 +99,9 @@ export const app = new App<BotEnv>({
 })
 ```
 
-Loaders run once per isolate (on Workers, at the first request) and are cached. A failing loader answers 500, is logged, and is retried on the next request.
+Loaders run once per isolate (on Workers, at the first request that needs them) and are cached:
+
+- `credentials` runs before the signature can be checked, so nothing covers a slow one: keep it well under Discord's 3 seconds. When it fails, the request is answered 500.
+- `data` runs once an Interaction is verified. [Auto Defer](./deferring#auto-defer) covers it along with the handler: the user sees the loading state, then the answer. When it fails, the user sees "Something went wrong." (without your Error Renderer, which needs a Context). A [Webhook Event](./events) is answered 500, so Discord sends it again.
+
+Either way the failure is logged, and the next request runs the loader again. So does a loader that takes longer than `loadTimeout` (10 seconds unless you set it).

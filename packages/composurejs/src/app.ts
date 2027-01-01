@@ -3,11 +3,12 @@ import type { AnyCommand } from "./command.ts";
 import type { Context } from "./context.ts";
 import { type Credentials, credentialsFromEnv } from "./credentials.ts";
 import { routeKey } from "./codec.ts";
+import { raceTimer, TIMED_OUT } from "./defer.ts";
 import { AppConfigError } from "./errors.ts";
 import type { EventHandler } from "./events.ts";
 import { createLogger, defaultLogger, type Logger, type LoggerOptions, serializeError } from "./log.ts";
 import type { Middleware } from "./middleware.ts";
-import { handleInteraction } from "./pipeline.ts";
+import { handleInteraction, serverError } from "./pipeline.ts";
 import type { Output } from "./response.ts";
 import { fetchTransport, type Transport } from "./transport.ts";
 import type { BindingsOf, DataOf, Env, MaybePromise, Platform } from "./types.ts";
@@ -28,6 +29,11 @@ export interface AppOptions<E extends Env> {
   transport?: Transport;
   /** Longest 429 wait at runtime, in ms, before throwing. Default 2000. */
   maxRateLimitWait?: number;
+  /**
+   * Longest wait for the `credentials` or `data` loader, in ms, before the request fails and the
+   * next one runs it again. Default 10000.
+   */
+  loadTimeout?: number;
   /** Longest wait for one REST response, in ms. Default 10000. */
   requestTimeout?: number;
   /** Path Webhook Events arrive at. Default `/events`. */
@@ -79,9 +85,29 @@ export interface Built<E extends Env = Env> {
   autoDeferAfter: number | undefined;
 }
 
-interface Resolved<E extends Env> {
-  credentials: Credentials;
-  data: DataOf<E>;
+/**
+ * What a loader returns, loaded once per isolate (ADR 0008): requests that arrive meanwhile share
+ * the load, and a failure or a loader that takes too long is not kept.
+ */
+class Loaded<T> {
+  #loading: Promise<T> | undefined;
+
+  get(option: string, load: () => MaybePromise<T>, timeout: number, platform: Platform | undefined): Promise<T> {
+    if (this.#loading) return this.#loading;
+    const loading = (async () => {
+      const loaded = await raceTimer((async () => load())(), timeout);
+      if (loaded === TIMED_OUT) throw new Error(`The App's ${option} loader did not finish within ${timeout}ms (loadTimeout)`);
+      return loaded;
+    })();
+    this.#loading = loading;
+    const settled = loading.then(
+      () => {},
+      () => void (this.#loading = undefined),
+    );
+    // Workers end what a request started along with it, and other requests may be waiting for this.
+    platform?.waitUntil?.(settled);
+    return loading;
+  }
 }
 
 const INTERNAL = Symbol("composurejs.app");
@@ -100,7 +126,8 @@ export class App<E extends Env = Env> {
   #onError: ErrorRenderer<E> | undefined;
   #events: EventHandler<E> | undefined;
   #built: { at: number; built: Built<E> } | undefined;
-  #resolved: Promise<Resolved<E>> | undefined;
+  readonly #credentials = new Loaded<Credentials>();
+  readonly #data = new Loaded<DataOf<E>>();
   #logger: Logger | undefined;
 
   constructor(options: AppOptions<E> = {}) {
@@ -157,20 +184,19 @@ export class App<E extends Env = Env> {
   /** Answers one platform request: verify, parse, dispatch, render (ADR 0007). */
   readonly fetch = async (request: Request, env?: BindingsOf<E>, platform?: Platform): Promise<Response> => {
     const receivedAt = Date.now();
-    const logger = this.#log();
     const bindings = (env ?? {}) as BindingsOf<E>;
-    let resolved: Resolved<E>;
+    const { credentials = credentialsFromEnv, data, loadTimeout = 10_000 } = this.#options;
     try {
-      resolved = await this.#resolve(bindings);
+      return await handleInteraction(this, request, {
+        credentials: typeof credentials === "function" ? () => this.#credentials.get("credentials", () => credentials(bindings), loadTimeout, platform) : credentials,
+        loadData: () => (data ? this.#data.get("data", () => data(bindings), loadTimeout, platform) : (undefined as DataOf<E>)),
+        env: bindings,
+        platform,
+        receivedAt,
+      });
     } catch (error) {
-      logger.error({ msg: "Loading Credentials or Bot Data failed; retrying on the next request", error: serializeError(error) });
-      return new Response("Internal Server Error", { status: 500 });
-    }
-    try {
-      return await handleInteraction(this, request, { ...resolved, env: bindings, platform, receivedAt });
-    } catch (error) {
-      logger.error({ msg: "Answering the request failed", error: serializeError(error) });
-      return new Response("Internal Server Error", { status: 500 });
+      this.#log().error({ msg: "Answering the request failed", error: serializeError(error) });
+      return serverError();
     }
   };
 
@@ -188,21 +214,6 @@ export class App<E extends Env = Env> {
   #log(): Logger {
     const { logger } = this.#options;
     return (this.#logger ??= logger === undefined ? defaultLogger() : typeof (logger as Logger).error === "function" ? (logger as Logger) : createLogger(logger as LoggerOptions));
-  }
-
-  #resolve(env: BindingsOf<E>): Promise<Resolved<E>> {
-    // Once per isolate; a failure is not cached (ADR 0008).
-    this.#resolved ??= (async () => {
-      const { credentials } = this.#options;
-      return {
-        credentials: typeof credentials === "function" ? await credentials(env) : (credentials ?? credentialsFromEnv(env)),
-        data: await this.#loadData(env),
-      };
-    })().catch((error: unknown) => {
-      this.#resolved = undefined;
-      throw error;
-    });
-    return this.#resolved;
   }
 
   async #loadData(env: BindingsOf<E>): Promise<DataOf<E>> {
