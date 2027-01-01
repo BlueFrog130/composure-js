@@ -51,7 +51,7 @@ Without `dev` none of this runs: the plugin only compiles handlers, and `vite de
 
 | `dev.` | | Unset |
 |---|---|---|
-| `application` | Your Dev Application's id (General Information → Application ID). The only application whose endpoint is ever changed, and only when `DISCORD_TOKEN` is its token. | The tunnel opens and the URL to paste into the Developer Portal is printed. |
+| `application` | Your Dev Application's id (General Information → Application ID). The only application whose endpoint and Commands are ever changed, and only when `DISCORD_TOKEN` is its token. | The tunnel opens and the URL to paste into the Developer Portal is printed; Commands are synced to the token's application. |
 | `guild` | The test server Commands are synced to (Developer Mode → right-click the server → Copy Server ID). | No dev Sync. |
 | `tunnel` | Which [Tunnel](#tunnels) to open. | `"quick"` |
 | `eventsPath` | The App's `eventsPath`, if it sets one: the [tunnel](#what-the-tunnel-exposes) lets POSTs to it through. | `/events` |
@@ -60,7 +60,7 @@ Without `dev` none of this runs: the plugin only compiles handlers, and `vite de
 Neither id is a secret: commit them, so everyone on the project develops against the same application. Each setting has only this one name. Nothing in `dev` is read from the environment.
 
 ::: warning Use a separate Dev Application
-Create an application for development and keep it apart from the one you deploy. The endpoint is only changed when `dev.application` is the token's application, so a production token in your env, or a typo, never repoints production: the URL to set by hand is printed instead.
+Create an application for development and keep it apart from the one you deploy. The endpoint is only changed when `dev.application` is the token's application, so a production token in your env, or a typo, never repoints production or syncs to it: the URL to set by hand is printed instead.
 :::
 
 If each developer has their own Dev Application, read the ids in the config yourself with Vite's `loadEnv`:

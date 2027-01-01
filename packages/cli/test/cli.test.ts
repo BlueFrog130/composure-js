@@ -127,7 +127,7 @@ describe("composure sync env files", { timeout: 30_000 }, () => {
   beforeEach(() => {
     root = mkdtempSync(join(tmpdir(), "composure-cli-"));
     mkdirSync(join(root, "src"));
-    writeFileSync(join(root, "src/app.ts"), "export const app = { definitions: () => [] }\n");
+    writeFileSync(join(root, "src/app.ts"), "export const app = { definitions: () => [], fetch: () => undefined }\n");
   });
   afterEach(() => rmSync(root, { recursive: true, force: true }));
 
