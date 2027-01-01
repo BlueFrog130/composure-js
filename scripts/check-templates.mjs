@@ -21,7 +21,7 @@ for (const template of templates) {
     composurejs: link("composurejs"),
     cli: link("cli"),
     vitePlugin: link("vite"),
-    vite: "^8.3.5",
+    vite: "^8.4.6",
   });
   for (const [path, content] of Object.entries(files)) {
     mkdirSync(dirname(join(dir, path)), { recursive: true });

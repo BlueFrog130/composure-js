@@ -10,7 +10,7 @@ const versions = {
   composurejs: `^${core.version}`,
   cli: `^${cli.version}`,
   vitePlugin: `^${vitePlugin.version}`,
-  vite: "^8.3.5",
+  vite: "^8.4.6",
 };
 
 process.exitCode = await main(process.argv.slice(2), {

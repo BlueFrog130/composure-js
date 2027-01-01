@@ -157,9 +157,10 @@ export const view = () => <Pick wide={false}><Separator /></Pick>`,
     expect(checkFiles(files)).toEqual(expected);
 
     const dir = join(tmp, name.replace(/\W+/g, "-"));
+    // The package's tsconfig does not cover dot folders, so each file names its JSX runtime.
     for (const [file, code] of Object.entries(files)) {
       mkdirSync(dirname(join(dir, file)), { recursive: true });
-      writeFileSync(join(dir, file), code);
+      writeFileSync(join(dir, file), `/** @jsxImportSource composurejs */\n${code}`);
     }
     const { view } = (await import(pathToFileURL(join(dir, "view.tsx")).href)) as { view: () => JSX.Element };
     const error = await render(view()).then(
