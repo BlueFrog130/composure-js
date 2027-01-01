@@ -144,10 +144,13 @@ export const option = {
   attachment: (description: string) => make<Attachment>(OptionType.Attachment, description),
 };
 
-export const NAME = /^[-_'\p{L}\p{N}\p{sc=Deva}\p{sc=Thai}]{1,32}$/u;
+let unicodeName: RegExp | undefined;
 
 export function checkName(what: string, name: string): void {
-  if (!NAME.test(name) || name !== name.toLowerCase()) {
+  if (/^[-_'a-z0-9]{1,32}$/.test(name)) return;
+  // Built only for a name that needs it: compiling the Unicode classes is about 1 ms of every cold start.
+  unicodeName ??= new RegExp("^[-_'\\p{L}\\p{N}\\p{sc=Deva}\\p{sc=Thai}]{1,32}$", "u");
+  if (!unicodeName.test(name) || name !== name.toLowerCase()) {
     throw new AppConfigError(`${what} "${name}" must be 1-32 lowercase letters, digits, "-", "_" or "'"`);
   }
 }
