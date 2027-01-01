@@ -36,9 +36,10 @@ Message bodies take a View, which is rendered and checked like a response, files
 ## Errors, retries and rate limits
 
 - A failed request throws `DiscordApiError` with `status`, Discord's `code` (50013 is Missing Permissions) and the route template. It never contains the URL, which can hold a token.
-- Each attempt waits up to 10 seconds for an answer, then throws `RequestTimeoutError` (`new App({ requestTimeout })`, or `timeout` on a client built by hand).
+- Each attempt waits up to 10 seconds for a complete answer, then throws `RequestTimeoutError` (`new App({ requestTimeout })`, or `timeout` on a client built by hand).
 - Requests that are safe to repeat (everything but POST) are retried twice on a network error, a timeout or a 5xx. A POST is never retried, since it could send a message twice.
-- Discord's rate limit headers are tracked per bucket, so a request whose bucket is used up waits for it to reset instead of being refused. A 429 is waited out too. Either wait, when longer than 2 seconds (`maxRateLimitWait`), throws `RateLimitedError` instead: do slow work deferred.
+- Requests share out Discord's rate limits by themselves: send 25 messages with `Promise.all`, and each goes as soon as its channel allows, in order. Nothing to queue or count.
+- A rate limit that ends more than 2 seconds later throws `RateLimitedError` instead (`new App({ maxRateLimitWait })`, in ms, or the same option on a client built by hand). A burst over several shorter windows takes as long as they do, so run one deferred or in the background.
 
 ## Endpoints that aren't wrapped
 
