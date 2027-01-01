@@ -39,6 +39,7 @@ test("buttons update the message", async () => {
 
 - `chatInput("name")`, with `.option(name, value)`, `.user(..)`, `.role(..)`, `.channel(..)`, `.attachment(..)` and `.subcommand("group", "sub")`.
 - `autocomplete("name").focused("option", "partial input")`.
+- `entryPoint("Launch")`; an answer that launches the Activity has `res.type` 12.
 - `userCommand("name").target(user)` and `messageCommand("name").target(message)`.
 - `component(customId).values([..])` and `modalSubmit(customId).field(name, value)`.
 - On any builder: `.by(user)`, `.inGuild(id, member?)`, `.inDm()` and `.locale("fr")`.

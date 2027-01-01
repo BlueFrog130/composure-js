@@ -128,6 +128,14 @@ _Avoid_: Slash command (too narrow; user/message commands are Commands too)
 A user or message Command (`userCommand`, `messageCommand`) invoked from right-click → Apps; its handler receives the resolved target.
 _Avoid_: Context command, app command
 
+**Entry Point**:
+The one Command (`entryPoint({..})`) that opens an app's Activity from Discord's App Launcher; always global. Discord creates one itself when Activities are enabled, which Sync keeps when the App defines none.
+_Avoid_: Entry (that is the module a platform runs), launch command
+
+**Activity**:
+The web app Discord runs inside its client for an application that has Activities enabled. composurejs only launches it (`c.launchActivity()`).
+_Avoid_: Embedded app, game
+
 **Command Definition**:
 The description of a Command that Discord stores (name, description, Options, permissions, contexts).
 _Avoid_: Command schema, registration
@@ -201,7 +209,7 @@ Discord's constraints on a message (40 components, 4000 characters of text, 5 bu
 ### Deployment
 
 **Sync**:
-Making Discord's stored Command Definitions match the ones in code, deleting any Discord has that code does not.
+Making Discord's stored Command Definitions match the ones in code, deleting any Discord has that code does not, except an Entry Point.
 _Avoid_: Migration, register, publish, deploy
 
 **Sync Plan**:

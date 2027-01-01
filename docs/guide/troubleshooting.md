@@ -123,6 +123,14 @@ A warning: a token in `.env` (often production's, from before `.env.production.l
 
 A warning from `composure sync`: in production mode, neither the environment nor `.env.production.local` sets `DISCORD_TOKEN`, so the sync goes to the Dev Application. Put production's token in `.env.production.local`, or pass `--mode development` if the Dev Application is what you meant.
 
+### `The Vite config could not be loaded, so its resolve, define and composure({ app }) are not used`
+
+A warning from `composure sync`, which reads those from your Vite config; the message ends with what the config threw. Sync goes on without them, which is fine unless your App uses an alias, a `define` or its own `app` path.
+
+### `dev.application (..) is not the token's application (..); not syncing its Commands.`
+
+`DISCORD_TOKEN` in `.env.local` belongs to another application than `dev.application`, often production. Use the Dev Application's token, then restart `vite dev`.
+
 ### `dev Sync needs DISCORD_TOKEN (in .env.local).`, `dev Sync failed: ...`
 
 dev Sync couldn't run, or Discord rejected a Command definition; the message says which. The server keeps running, and the next save tries again.
