@@ -103,6 +103,8 @@ function invokeCommand<E extends Env>(command: AnyCommand<E>, c: Context<E, APIA
       if (!target) throw new InvalidOptionsError(`Message Command "${command.name}" has no resolved target message`);
       return command.handler(c as never, target);
     }
+    case "entryPoint":
+      return command.handler(c as never);
   }
 }
 

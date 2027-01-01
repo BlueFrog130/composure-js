@@ -113,6 +113,8 @@ async function deliver<E extends Env>(c: Context<E>, answer: Answer, ephemeral: 
       return;
     case ResponseType.Modal:
       throw new ResponseError("A modal cannot open once the Interaction was deferred: open it before other slow work, or set autoDefer: false");
+    case ResponseType.LaunchActivity:
+      throw new ResponseError("An Activity cannot launch once the Interaction was deferred: launch it before other slow work, or set autoDefer: false");
     case ResponseType.DeferredChannelMessageWithSource:
     case ResponseType.DeferredMessageUpdate:
       throw new ResponseError("Deferred work cannot defer again");

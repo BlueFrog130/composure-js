@@ -102,6 +102,9 @@ export class FakeDiscord {
         this.#original = "source";
         if (type === 7 && this.#edit(source, data)[0] !== 200) return false;
         break;
+      case 12:
+        this.#modal = "Activity";
+        break;
       case 9:
         this.#modal = data.title as string;
         break;

@@ -1,31 +1,36 @@
 // Loads the bot's App through Vite, with @composurejs/vite applied, so its modules (and their
-// Inline Handlers) compile exactly as in the build. The bot's vite.config.ts is not used: its
-// platform plugins (Workers, ...) are for serving and building, not for reading definitions.
+// Inline Handlers) compile exactly as in the build. Of the bot's Vite config only `resolve`,
+// `define` and composure()'s `app` are read (ADR 0016): its other plugins are for serving and
+// building, not for reading definitions.
 import { existsSync } from "node:fs";
-import { resolve } from "node:path";
-import composure from "@composurejs/vite";
-import type { ScopedDefinition } from "composurejs";
-import { runnerImport } from "vite";
+import { relative, resolve } from "node:path";
+import composure, { findApp, importAppModule, type SourceConfig } from "@composurejs/vite";
+import { appOf } from "@composurejs/vite/server";
+import type { App } from "composurejs";
 import { SyncError } from "composurejs/sync";
+import { normalizePath } from "vite";
 
-export interface LoadedApp {
-  definitions(): ScopedDefinition[];
-}
+export type LoadedApp = Pick<App, "definitions">;
 
-const isApp = (value: unknown): value is LoadedApp => typeof (value as LoadedApp | undefined)?.definitions === "function";
-
-/** The module's `app` export, or its default export, if it is an App. */
-export async function loadApp(root: string, entry: string): Promise<LoadedApp> {
+/**
+ * The App `entry` (from `root`) exports as `app` or default. `config`: what changes how its modules
+ * are read, from `readAppConfig` of `@composurejs/vite`. Default: none, in production mode.
+ */
+export async function loadApp(root: string, entry: string, config: SourceConfig = { root, mode: "production" }): Promise<LoadedApp> {
   const file = resolve(root, entry);
   if (!existsSync(file)) throw new SyncError(`${entry} does not exist; pass --app <file exporting the App>`);
-  const { module } = await runnerImport<Record<string, unknown>>(file, { root, plugins: [composure({ placement: false, handlerLock: false })], logLevel: "error" });
-  const app = [module.app, module.default].find(isApp);
-  if (!app) throw new SyncError(`${entry} must export the App as \`app\` or as its default export`);
-  return app;
+  const module = await importAppModule(file, config, composure({ placement: false, handlerLock: false }));
+  try {
+    return appOf<App>(module, entry);
+  } catch (error) {
+    throw new SyncError((error as Error).message);
+  }
 }
 
-/** `src/app.tsx`, `src/app.ts`, ...: the first that exists. */
+/** `src/app.tsx`, `src/app.ts`, ...: the first that exists, as the plugin finds it. */
 export function defaultEntry(root: string): string {
-  const candidates = ["src/app.tsx", "src/app.ts", "src/index.tsx", "src/index.ts"];
-  return candidates.find((c) => existsSync(resolve(root, c))) ?? candidates[0]!;
+  return entryFrom(root, findApp(root));
 }
+
+/** An absolute module path as `--app` takes it: from `root`. */
+export const entryFrom = (root: string, file: string) => normalizePath(relative(root, file));

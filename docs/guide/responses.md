@@ -34,6 +34,7 @@ export const secret = command({
 | JSX (`<Container>..</Container>`) | a Components V2 message, checked against [Discord's limits](./components#limits) |
 | `c.ephemeral(x)` / `Ephemeral(x)` | `x`, visible only to the user who invoked it |
 | a `<Modal>` | the modal, opened |
+| `c.launchActivity()` | the app's [Activity](./commands#activities), launched |
 | `c.defer(..)` | a loading state, then the result ([Deferring](./deferring)) |
 | from a click: markup | the clicked message, updated ([Handlers](./views)) |
 | from a click: `c.reply(x)` | a new message instead |

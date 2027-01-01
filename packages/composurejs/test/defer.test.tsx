@@ -38,6 +38,13 @@ describe("c.defer", () => {
     expect((entries.find((e) => e.level === "error")?.error as Error).message).toMatch(/Ephemerality is decided when deferring/);
   });
 
+  test("work that returns nothing is a clear error", async () => {
+    const { logger, entries } = recordingLogger();
+    const app = new App({ logger }).command(command({ name: "x", description: "X", handler: (c) => c.defer((() => undefined) as never) }));
+    await (await answer(app, chatInput("x"))).settle();
+    expect((entries.find((e) => e.level === "error")?.error as Error).message).toMatch(/^A handler returned nothing/);
+  });
+
   test("a failure edits the original with the Error Renderer's output", async () => {
     const { logger } = recordingLogger();
     const app = new App({ logger })

@@ -7,6 +7,10 @@ export {
   type CommandConfig,
   type CommandContext,
   type CommandLocalization,
+  entryPoint,
+  type EntryPoint,
+  type EntryPointConfig,
+  type EntryPointContext,
   group,
   type Group,
   type GroupConfig,
@@ -72,7 +76,7 @@ export {
   type SubmitHandler,
 } from "./handlers.ts";
 export { decodeEvent, EventContext, type EventHandler, type WebhookEvent } from "./events.ts";
-export { DiscordApiError, RateLimitedError, RequestTimeoutError } from "./errors.ts";
+export { DiscordApiError, RateLimitedError, RequestTimeoutError, TransportError } from "./errors.ts";
 export type { Deferred, DeferredOutput } from "./response.ts";
 export type { BotClient, InteractionClient, RestOptions } from "./rest/index.ts";
 export { Permission } from "./permissions.ts";

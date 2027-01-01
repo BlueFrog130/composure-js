@@ -1,4 +1,4 @@
-import type { Entitlement, Interaction, Member, User } from "./discord.ts";
+import { type Entitlement, type Interaction, type Member, ResponseType, type User } from "./discord.ts";
 import { type Logger, serializeError } from "./log.ts";
 import type { Credentials } from "./credentials.ts";
 import { CredentialsError } from "./errors.ts";
@@ -146,6 +146,14 @@ export class Context<E extends Env = Env, I extends Interaction = Interaction> {
   /** Answers with `output`, visible only to the invoking user. */
   ephemeral(output: Output): EphemeralOutput {
     return Ephemeral(output);
+  }
+
+  /**
+   * Answers by launching the app's Activity, for apps with Activities enabled: from a Command, a
+   * click or a modal submit. Like a modal it must be the first answer, never one after a deferral.
+   */
+  launchActivity(): Output {
+    return { type: ResponseType.LaunchActivity };
   }
 
   /** From a click: answers with a new message instead of updating the clicked one. */

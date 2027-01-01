@@ -47,6 +47,7 @@ const answers: Record<string, (c: Context) => Output> = {
   "raw, ephemeral": () => ({ type: 4, data: { content: "hi", flags: 64 } }),
   Update: () => Update("hi"),
   Modal: () => form,
+  Activity: (c) => c.launchActivity(),
   "User Error": () => {
     throw new UserError("no");
   },
@@ -95,7 +96,7 @@ function short(shown: string): string {
         .replace(/^private: (.+)$/, "($1)")
         .replace(/^public: /, "")
         .replace(/^=\w+: /, "=")
-        .replace(/^modal: .*/, "modal");
+        .replace(/^modal: .*/, "opens");
 }
 
 function seeCommand(autoDefer?: "ephemeral") {
@@ -159,6 +160,7 @@ test('a Command with autoDefer: "ephemeral"', async () => {
     raw, ephemeral      (hi)   (err)  (hi)
     Update              (err)  (err)  (err)
     Modal               (err)  (err)  (err)
+    Activity            (err)  (err)  (err)
     User Error          (no)   (no)   (no)
     nothing             (err)  (err)  (err)
     "
@@ -194,7 +196,8 @@ test("a click on a private message", async () => {
     raw                 hi     hi     (hi)   hi     hi     hi     (hi)   hi
     raw, ephemeral      (hi)   err    (hi)   (hi)   (hi)   (err)  (hi)   (hi)
     Update              =hi    err    (err)  =hi    =hi    (err)  (err)  =hi
-    Modal               modal  err    (err)  (err)  (err)  (err)  (err)  (err)
+    Modal               opens  err    (err)  (err)  (err)  (err)  (err)  (err)
+    Activity            opens  err    (err)  (err)  (err)  (err)  (err)  (err)
     User Error          (no)   no     (no)   (no)   (no)   (no)   (no)   (no)
     nothing             (err)  err    (err)  -      (err)  (err)  (err)  -
     "

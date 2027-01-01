@@ -88,7 +88,7 @@ export const lookup = command({
 
 - Discord fixes whether the loading state is ephemeral, so an Auto Defer is public. If the answer then turns out ephemeral, the public loading message is deleted and the answer is sent privately, and a warning suggests `autoDefer: "ephemeral"` on that Command, which makes the loading state private instead.
 - A click that answers with `c.reply(..)` gets its new message as a follow-up; the clicked message stays as it was.
-- A `<Modal>` cannot open after deferring. Open it first, before any slow work, or set `autoDefer: false` on the Command.
+- A `<Modal>` cannot open, and an Activity cannot launch, after deferring. Do it first, before any slow work, or set `autoDefer: false` on the Command.
 - Change the threshold with `new App({ autoDefer: { after: 2500 } })`, turn it off with `new App({ autoDefer: false })`, or per Command with `autoDefer: false`. A Group's setting covers its subcommands unless they set their own.
 - Autocomplete is never deferred: Discord doesn't allow it.
 

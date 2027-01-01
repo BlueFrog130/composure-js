@@ -63,7 +63,7 @@ export default defineConfig({ plugins: [composure()] })
     "src/app.tsx": APP,
     "src/counter.tsx": COUNTER,
     "test/app.test.ts": TEST,
-    ".gitignore": ["node_modules/", "dist/", ".env", ".env.*", "!.env.example", ".wrangler/", ""].join("\n"),
+    ".gitignore": ["node_modules/", "dist/", ".env", ".env.*", "!.env.example", ".dev.vars*", ".wrangler/", ""].join("\n"),
     ".env.example": ENV_EXAMPLE,
     "README.md": readme(template, name),
     ...entry(template, name),

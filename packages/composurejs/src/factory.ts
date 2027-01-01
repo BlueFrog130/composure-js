@@ -1,5 +1,16 @@
 import { App, type AppOptions } from "./app.ts";
-import { command, type CommandConfig, group, type GroupConfig, messageCommand, type MessageCommandConfig, userCommand, type UserCommandConfig } from "./command.ts";
+import {
+  command,
+  type CommandConfig,
+  entryPoint,
+  type EntryPointConfig,
+  group,
+  type GroupConfig,
+  messageCommand,
+  type MessageCommandConfig,
+  userCommand,
+  type UserCommandConfig,
+} from "./command.ts";
 import type { Middleware } from "./middleware.ts";
 import type { Options } from "./options.ts";
 import type { Env } from "./types.ts";
@@ -19,6 +30,7 @@ export function createFactory<E extends Env>() {
     group: (config: GroupConfig<E>) => group<E>(config),
     userCommand: (config: UserCommandConfig<E>) => userCommand<E>(config),
     messageCommand: (config: MessageCommandConfig<E>) => messageCommand<E>(config),
+    entryPoint: (config: EntryPointConfig<E>) => entryPoint<E>(config),
     middleware: (fn: Middleware<E>): Middleware<E> => fn,
   };
 }
