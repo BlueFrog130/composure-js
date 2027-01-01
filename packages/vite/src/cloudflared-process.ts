@@ -14,13 +14,16 @@ export const spawnCloudflared =
     spawn(binary, args, { stdio: ["ignore", "pipe", "pipe"], env: { ...cloudflaredEnv(process.env), ...env } });
 
 /** What cloudflared needs of the environment, in upper case. */
-const NEEDED = new Set([
-  // To run, and to find ~/.cloudflared.
-  ...["PATH", "HOME", "USER", "LOGNAME", "XDG_CONFIG_HOME", "TMPDIR", "TMP", "TEMP", "LANG", "TZ"],
-  ...["SYSTEMROOT", "WINDIR", "SYSTEMDRIVE", "COMSPEC", "PATHEXT", "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "USERNAME", "APPDATA", "LOCALAPPDATA", "PROGRAMDATA"],
-  // To reach Cloudflare from this network.
-  ...["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "SSL_CERT_FILE", "SSL_CERT_DIR"],
-]);
+const NEEDED = new Set(
+  [
+    // To run, and to find ~/.cloudflared.
+    "PATH HOME USER LOGNAME XDG_CONFIG_HOME TMPDIR TMP TEMP LANG TZ",
+    // The same on Windows.
+    "SYSTEMROOT WINDIR SYSTEMDRIVE COMSPEC PATHEXT USERPROFILE HOMEDRIVE HOMEPATH USERNAME APPDATA LOCALAPPDATA PROGRAMDATA",
+    // To reach Cloudflare from this network.
+    "HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY SSL_CERT_FILE SSL_CERT_DIR",
+  ].flatMap((names) => names.split(" ")),
+);
 
 /**
  * The part of `env` cloudflared gets: what it needs to run, and its own `TUNNEL_*` settings. The
