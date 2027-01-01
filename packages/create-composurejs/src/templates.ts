@@ -147,8 +147,20 @@ export default app
       compatibility_date: "2026-10-01",
       observability: { enabled: true },
     }),
+    "pnpm-workspace.yaml": PNPM_WORKSPACE,
   };
 }
+
+// pnpm runs a dependency's install script only when it is allowed, and since pnpm 11 an install
+// with one left undecided fails. Only Workers has any: wrangler and @cloudflare/vite-plugin bring
+// them. npm and bun ignore the file, as long as it has no `packages`: bun copies those into
+// package.json as `workspaces`. (pnpm 9, past its end of life, refuses the file without `packages`.)
+const PNPM_WORKSPACE = `# Read by pnpm only: the dependencies whose install scripts may run. Both fetch or check the binary
+# for your platform (workerd runs the Worker in vite dev, esbuild bundles for wrangler).
+allowBuilds:
+  esbuild: true
+  workerd: true
+`;
 
 const APP = `import { App, command, option } from "composurejs"
 import { counter } from "./counter.tsx"

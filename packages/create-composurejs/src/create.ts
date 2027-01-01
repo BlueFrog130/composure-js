@@ -18,6 +18,12 @@ export interface CreateOptions {
   yes?: boolean;
 }
 
+/** How an install went; `output` is everything the package manager printed, or why it did not start. */
+export interface InstallResult {
+  ok: boolean;
+  output: string;
+}
+
 /** What the CLI does with the world: replaced in tests. */
 export interface Env {
   cwd: string;
@@ -25,7 +31,7 @@ export interface Env {
   userAgent: string | undefined;
   interactive: boolean;
   versions: Versions;
-  install(dir: string, packageManager: string): Promise<boolean>;
+  install(dir: string, packageManager: string): Promise<InstallResult>;
   out(text: string): void;
   err(text: string): void;
 }
@@ -133,12 +139,17 @@ async function create(dirArg: string | undefined, options: CreateOptions, env: E
     if (isCancel(answer)) return stop("Cancelled.");
     install = answer;
   }
+  let installed = false;
   if (install) {
     const s = spinner();
     s.start(`Installing with ${pm}`);
-    const ok = await env.install(target, pm);
-    if (ok) s.stop("Installed");
-    else s.error(`${pm} install failed; run it yourself in ${dir}`);
+    const result = await env.install(target, pm);
+    installed = result.ok;
+    if (installed) s.stop("Installed");
+    else {
+      s.error(`${pm} install failed:`);
+      env.err(result.output.trimEnd());
+    }
   }
 
   const run = pm === "npm" ? "npm run" : pm;
@@ -146,7 +157,7 @@ async function create(dirArg: string | undefined, options: CreateOptions, env: E
   note(
     [
       ...(cd ? [`cd ${cd}`] : []),
-      ...(install ? [] : [`${pm} install`]),
+      ...(installed ? [] : [`${pm} install`]),
       "cp .env.example .env.local    # then fill in the Dev Application's",
       ...(dev.application && dev.guild ? [] : ["# and fill dev in vite.config.ts (see README.md)"]),
       `${run} dev              # tunnel, dev Sync, and the bot`,
@@ -157,11 +168,13 @@ async function create(dirArg: string | undefined, options: CreateOptions, env: E
   return 0;
 }
 
-/** Runs `<pm> install` in `dir`. */
-export function install(dir: string, packageManager: string): Promise<boolean> {
+/** Runs `<pm> install` in `dir`, keeping what it prints for the case that it fails. */
+export function install(dir: string, packageManager: string): Promise<InstallResult> {
   return new Promise((done) => {
-    const child = spawn(packageManager, ["install"], { cwd: dir, stdio: "ignore", shell: process.platform === "win32" });
-    child.on("close", (code) => done(code === 0));
-    child.on("error", () => done(false));
+    let output = "";
+    const child = spawn(packageManager, ["install"], { cwd: dir, stdio: ["ignore", "pipe", "pipe"], shell: process.platform === "win32" });
+    for (const stream of [child.stdout, child.stderr]) stream.setEncoding("utf8").on("data", (text: string) => (output += text));
+    child.on("close", (code) => done({ ok: code === 0, output }));
+    child.on("error", (error) => done({ ok: false, output: error.message }));
   });
 }
