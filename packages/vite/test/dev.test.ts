@@ -1,7 +1,7 @@
 // The Dev Loop against a real `vite dev` server and a throwaway bot project. Discord is a recording
 // Transport and the Tunnel a stand-in: nothing leaves the machine.
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { createServer as createHttpServer, request as httpRequest, type Server } from "node:http";
+import { createServer as createHttpServer, request as httpRequest, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, test } from "vitest";
@@ -356,6 +356,47 @@ describe("vite dev", { timeout: 30_000 }, () => {
     expect(logs.join("\n")).not.toContain("dev Sync");
   });
 
+  test("dev Sync: never syncs when dev.application is not the token's application, and says so once", async () => {
+    const { calls, transport } = discord();
+    project({ DISCORD_TOKEN: "t" });
+    const logs: string[] = [];
+    const port = await start({ application: "999999999999999999", guild: GUILD, tunnel: false, transport }, logs);
+    const refusals = () => logs.filter((l) => l.includes(`dev.application (999999999999999999) is not the token's application (${APP_ID}); not syncing its Commands.`)).length;
+    await until(() => refusals() === 1);
+    await edit(appSource("v1", `.command(command({ name: "bye", description: "Bye", handler: () => "bye" }))`), async () => (await ask(port, chatInput("bye"))).text === "bye");
+    await settle(1000);
+    expect(refusals()).toBe(1);
+    expect(calls.map((c) => `${c.method} ${c.path}`)).toEqual(["GET /applications/@me"]);
+  });
+
+  test("dev Sync: a dev.guild that is not a server id is refused before any request", async () => {
+    const { calls, transport } = discord();
+    project({ DISCORD_TOKEN: "t" });
+    const logs: string[] = [];
+    await start({ guild: "my server", tunnel: false, transport }, logs);
+    await until(() => logs.some((l) => l.includes('dev.guild "my server" is not a server id; no dev Sync.')));
+    await settle(300);
+    expect(calls).toEqual([]);
+  });
+
+  test("dev Sync: reads the App with the config's resolve, define and mode", async () => {
+    const { calls, transport } = discord();
+    project(
+      { DISCORD_TOKEN: "t" },
+      `import { App, command } from "composurejs"
+import { description } from "@lib/text"
+export const app = new App().command(command({ name: __NAME__, description: description + import.meta.env.MODE, handler: () => "hi" }))`,
+    );
+    mkdirSync(`${dir}lib`);
+    writeFileSync(`${dir}lib/text.ts`, `export const description: string = "From an alias in "`);
+    const logs: string[] = [];
+    const config = { resolve: { alias: { "@lib": `${dir}lib` } }, define: { __NAME__: JSON.stringify("defined") }, mode: "staging" };
+    await start({ guild: GUILD, tunnel: false, transport }, logs, config);
+    await until(() => calls.some((c) => c.method === "PUT") || logs.some((l) => l.includes("dev Sync failed")));
+    expect(logs.filter((l) => l.includes("failed"))).toEqual([]);
+    expect(calls.find((c) => c.method === "PUT")!.body).toEqual([{ type: 1, name: "defined", description: "From an alias in staging" }]);
+  });
+
   test("dev Sync: a failing Sync is logged, vite dev keeps serving, and the next change syncs again", async () => {
     let failing = true;
     const { calls, transport } = discord([], (request) =>
@@ -435,5 +476,117 @@ describe("Vite's host check", { timeout: 30_000 }, () => {
     const port = await start({ tunnel: { name: "bot-dev", hostname: "dev.example.com" } });
     expect((await post(port, "{}", { host: "dev.example.com" })).status).toBe(401);
     expect((await post(port, "{}", { host: "x.trycloudflare.com" })).status).toBe(403);
+  });
+});
+
+describe("the Tunnel Gate", { timeout: 30_000 }, () => {
+  const host = "bot-dev.example.com";
+
+  /** One request as written: the status, and the body. */
+  function request(port: number, method: string, path: string, headers: Record<string, string>): Promise<{ status: number; text: string }> {
+    return new Promise((resolve, reject) => {
+      const req = httpRequest({ host: "127.0.0.1", port, path, method, headers }, (res) => {
+        let text = "";
+        res.on("data", (c: Buffer) => (text += c.toString()));
+        res.on("end", () => resolve({ status: res.statusCode!, text }));
+      });
+      req.on("error", reject);
+      req.end();
+    });
+  }
+
+  /** Opens HMR's WebSocket: "open", or "dropped". */
+  function hmr(port: number, headers: Record<string, string>): Promise<string> {
+    return new Promise((resolve) => {
+      const upgrade = {
+        connection: "Upgrade",
+        upgrade: "websocket",
+        "sec-websocket-version": "13",
+        "sec-websocket-key": "dGhlIHNhbXBsZSBub25jZQ==",
+        "sec-websocket-protocol": "vite-ping",
+      };
+      const req = httpRequest({ host: "127.0.0.1", port, path: "/", headers: { ...upgrade, ...headers } });
+      req.on("upgrade", (_res, socket) => (socket.destroy(), resolve("open")));
+      req.on("error", () => resolve("dropped"));
+      req.end();
+    });
+  }
+
+  const withHmr = { server: { port: 0, host: "127.0.0.1" } };
+  const remotes: Record<string, string>[] = [{ host }, { host: "localhost", "x-forwarded-for": "203.0.113.9" }, { host: "127.0.0.1", "cf-connecting-ip": "203.0.113.9" }];
+
+  test("through the tunnel, only the App's endpoints answer: no source, files or HMR", async () => {
+    project({ SECRET: "s3cret" });
+    const port = await start({ tunnel: { url: `https://${host}` }, transport: discord().transport }, [], withHmr);
+    for (const headers of remotes) {
+      for (const path of [
+        "/src/app.tsx",
+        "/src/app.tsx?raw",
+        "/package.json",
+        `/@fs${dir}package.json`,
+        "/@vite/client",
+        "/@id/composurejs",
+        "/__open-in-editor?file=package.json",
+        "/health",
+        "/",
+      ]) {
+        expect([path, (await request(port, "GET", path, headers)).status]).toEqual([path, 404]);
+      }
+      expect((await request(port, "POST", "/interactions", headers)).status).toBe(401);
+      expect((await request(port, "POST", "/events", headers)).status).toBe(401);
+      expect(await hmr(port, headers)).toBe("dropped");
+    }
+  });
+
+  test("this machine keeps vite dev as it is, HMR included", async () => {
+    project();
+    const port = await start({ tunnel: { url: `https://${host}` }, transport: discord().transport }, [], withHmr);
+    for (const local of [`localhost:${port}`, `127.0.0.1:${port}`, `[::1]:${port}`]) {
+      expect((await request(port, "GET", "/src/app.tsx", { host: local })).text).toContain("__composure_h0");
+      expect((await request(port, "GET", "/health", { host: local })).text).toBe("ok");
+      expect(await hmr(port, { host: local })).toBe("open");
+    }
+  });
+
+  test("goes before plugins listed first, and middlewares they add", async () => {
+    project();
+    const logs: string[] = [];
+    const before = {
+      name: "before",
+      enforce: "pre" as const,
+      configureServer: {
+        order: "pre" as const,
+        handler: (s: ViteDevServer) => void s.middlewares.stack.unshift({ route: "", handle: (_req: unknown, res: ServerResponse) => void res.end("reached") }),
+      },
+    };
+    const port = await start({ tunnel: { url: `https://${host}` }, transport: discord().transport }, logs, {
+      plugins: [before, serverPlugin(), composure({ dev: { tunnel: { url: `https://${host}` }, transport: discord().transport } })],
+    });
+    expect((await request(port, "GET", "/package.json", { host })).status).toBe(404);
+    expect((await request(port, "GET", "/package.json", { host: "localhost" })).text).toBe("reached");
+  });
+
+  test("dev.eventsPath replaces /events; a refused POST says so, once", async () => {
+    project();
+    const logs: string[] = [];
+    const port = await start({ tunnel: { url: `https://${host}` }, eventsPath: "/hooks", transport: discord().transport }, logs);
+    expect((await request(port, "POST", "/hooks", { host })).status).toBe(401);
+    for (let i = 0; i < 2; i++) expect((await request(port, "POST", "/events", { host })).status).toBe(404);
+    expect(logs.filter((l) => l.includes("refused a POST through the tunnel: only /interactions and /hooks are served there"))).toHaveLength(1);
+  });
+
+  test("a tunnel URL with a path: Discord's endpoint is under it", async () => {
+    project({ DISCORD_TOKEN: "t" });
+    const logs: string[] = [];
+    const port = await start({ tunnel: { url: `https://${host}/bot/` }, transport: discord().transport }, logs);
+    await until(() => logs.some((l) => l.includes(`by hand: https://${host}/bot/interactions`)));
+    expect((await request(port, "POST", "/bot/interactions", { host })).status).toBe(401);
+    expect((await request(port, "GET", "/bot/interactions", { host })).status).toBe(404);
+  });
+
+  test("without a tunnel there is no gate", async () => {
+    project();
+    const port = await start({ tunnel: false, transport: discord().transport });
+    expect((await request(port, "GET", "/src/app.tsx", { host: "localhost", "x-forwarded-for": "10.0.0.1" })).status).toBe(200);
   });
 });

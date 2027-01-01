@@ -109,7 +109,7 @@ export class App<E extends Env = Env> {
     this.#options = options;
   }
 
-  /** Lists a Command, Group, or user/message Command. */
+  /** Lists a Command, Group, user/message Command, or the Entry Point. */
   command(command: AnyCommand<E>): this {
     return this.#add(command);
   }
@@ -251,6 +251,7 @@ export class App<E extends Env = Env> {
     const seen = new Map<string, string>();
     let onErrorAt: string | undefined;
     let eventsAt: string | undefined;
+    let entryPoint: { name: string; at: string } | undefined;
 
     const visit = (app: App<E>, path: string, stack: Set<App<E>>, outer: Middleware<E>[]) => {
       if (stack.has(app)) throw new AppConfigError(`${path}: Apps route to each other in a cycle`);
@@ -277,6 +278,10 @@ export class App<E extends Env = Env> {
         const first = seen.get(key);
         if (first) throw new AppConfigError(`${describe(route)} is listed twice: at ${first} and at ${at}`);
         seen.set(key, at);
+        if (route.kind === "entryPoint") {
+          if (entryPoint) throw new AppConfigError(`An app has one Entry Point: "${entryPoint.name}" is at ${entryPoint.at} and "${route.name}" at ${at}`);
+          entryPoint = { name: route.name, at };
+        }
         const entry = { command: route, chain, route: routeKey(route.type, route.name) };
         const clash = built.routes.get(entry.route);
         if (clash) throw new AppConfigError(`${describe(clash.command)} and ${describe(route)} share an Owning Route key; rename one`);
@@ -294,6 +299,7 @@ export class App<E extends Env = Env> {
 function describe(command: AnyCommand<any>): string {
   if (command.kind === "user") return `User Command "${command.name}"`;
   if (command.kind === "message") return `Message Command "${command.name}"`;
+  if (command.kind === "entryPoint") return `Entry Point "${command.name}"`;
   return `Command "/${command.name}"`;
 }
 

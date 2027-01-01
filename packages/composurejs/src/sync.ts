@@ -27,6 +27,9 @@ export class SyncError extends Error {
 
 const SNOWFLAKE = /^\d{17,20}$/;
 
+/** Whether `id` can be a guild's. */
+export const isGuildId = (id: string) => SNOWFLAKE.test(id);
+
 /** `COMPOSURE_SCOPE_<NAME>`: the env var holding a Scope's guild ids. */
 export const scopeKey = (scope: string) => scope.toUpperCase().replace(/-/g, "_");
 
@@ -46,7 +49,7 @@ export function configFromEnv(env: Record<string, string | undefined>): SyncConf
       .split(",")
       .map((g) => g.trim())
       .filter(Boolean);
-    for (const guild of guilds) if (!SNOWFLAKE.test(guild)) throw new SyncError(`${name}: "${guild}" is not a guild id`);
+    for (const guild of guilds) if (!isGuildId(guild)) throw new SyncError(`${name}: "${guild}" is not a guild id`);
     scopes[name.slice(SCOPE_VAR_PREFIX.length)] = guilds;
   }
   return { token, applicationId, scopes };
@@ -67,7 +70,13 @@ export interface Target {
   guildId: string | undefined;
   label: string;
   commands: Definition[];
+  /** What the plan tells the reader besides its changes. */
+  notes?: string[];
 }
+
+/** `CommandType.PrimaryEntryPoint`. */
+const ENTRY_POINT = 4;
+const isEntryPoint = (d: Pick<Definition, "type">) => d.type === ENTRY_POINT;
 
 const GLOBAL_ONLY = ["contexts", "integration_types", "dm_permission"] as const;
 
@@ -78,15 +87,18 @@ function forGuild(definition: Definition): Definition {
   return copy as unknown as Definition;
 }
 
-const keyOf = (d: Definition) => `${d.type ?? 1}:${d.name}`;
+/** What tells two Commands of one target apart. An app has one Entry Point, so another name renames it. */
+const keyOf = (d: Definition) => (isEntryPoint(d) ? `${ENTRY_POINT}` : `${d.type ?? 1}:${d.name}`);
 
 export function label(d: Pick<Definition, "name" | "type">): string {
+  if (isEntryPoint(d)) return `${d.name} (Entry Point)`;
   return d.type === 2 ? `${d.name} (user)` : d.type === 3 ? `${d.name} (message)` : `/${d.name}`;
 }
 
 /**
  * Where each Command goes. Global plus every guild listed for any Scope, so a guild whose Commands
- * were all removed is cleared; guilds no Scope lists are never touched.
+ * were all removed is cleared; guilds no Scope lists are never touched. The Entry Point is only
+ * ever global, so `--guild` leaves it out, with a note.
  */
 export function targets(definitions: readonly ScopedDefinition[], config: SyncConfig): Target[] {
   const out = new Map<string, Target>();
@@ -98,8 +110,12 @@ export function targets(definitions: readonly ScopedDefinition[], config: SyncCo
   };
 
   if (config.guild) {
+    if (!isGuildId(config.guild)) throw new SyncError(`"${config.guild}" is not a guild id`);
     const t = target(config.guild);
-    for (const { definition } of definitions) t.commands.push(forGuild(definition));
+    for (const { definition } of definitions) {
+      if (isEntryPoint(definition)) (t.notes ??= []).push(`${label(definition)} is not sent to a guild: Entry Points are global`);
+      else t.commands.push(forGuild(definition));
+    }
   } else {
     target(undefined);
     for (const [scope, guilds] of Object.entries(config.scopes)) for (const g of guilds) target(g, scope.toLowerCase());
@@ -133,6 +149,7 @@ export interface Change {
 export interface TargetPlan extends Target {
   changes: Change[];
   unchanged: number;
+  notes: string[];
 }
 
 export interface SyncPlan {
@@ -147,39 +164,109 @@ export function counts(plan: SyncPlan): Record<ChangeKind, number> {
   return out;
 }
 
-/** Compares each target's Commands with what Discord stores, by name and type. */
+/**
+ * Compares a target's Commands with what Discord stores, by name and type. A stored Entry Point the
+ * App does not define is added to `commands` as it is: Discord creates one itself when Activities
+ * are enabled, and rejects a bulk overwrite that leaves it out (ADR 0040).
+ */
 export function planTarget(target: Target, current: readonly Definition[]): TargetPlan {
   const existing = new Map(current.map((d) => [keyOf(d), d]));
   const changes: Change[] = [];
+  const commands: Definition[] = [];
+  const notes = [...(target.notes ?? [])];
   let unchanged = 0;
   for (const d of target.commands) {
     const now = existing.get(keyOf(d));
     existing.delete(keyOf(d));
     if (!now) changes.push({ kind: "create", label: label(d) });
-    else if (!same(d, now)) changes.push({ kind: "update", label: label(d) });
+    else if (!same(d, now)) changes.push({ kind: "update", label: d.name === now.name ? label(d) : `${now.name} → ${label(d)}` });
     else unchanged++;
+    if (now) notes.push(...unsetLimits(d, now));
+    // By its id, a renamed Entry Point is the stored one, not a second one.
+    commands.push(now && isEntryPoint(d) ? { ...d, ...idOf(now) } : d);
   }
-  for (const d of existing.values()) changes.push({ kind: "delete", label: label(d) });
-  return { ...target, changes, unchanged };
+  for (const d of existing.values()) {
+    if (isEntryPoint(d)) {
+      commands.push(storedEntryPoint(d));
+      notes.push(`${label(d)} is kept: the App defines no Entry Point`);
+    } else changes.push({ kind: "delete", label: label(d) });
+  }
+  return { ...target, commands, changes, unchanged, notes };
+}
+
+/** A stored Command's id, which Discord's spec accepts in a bulk overwrite but discord-api-types does not list. */
+const idOf = (stored: Definition) => ({ id: (stored as { id?: string }).id });
+
+/** A stored Entry Point as the bulk overwrite takes it back: no read-only fields, no defaults. */
+function storedEntryPoint(stored: Definition): Definition {
+  const out = normalize(definitionOf(stored)) as Record<string, unknown>;
+  // `contexts` replaced it; Discord returns both.
+  if (out.contexts) delete out.dm_permission;
+  return { ...idOf(stored), ...out } as unknown as Definition;
+}
+
+/** Discord's `contexts` and `integration_types` by value, in the words the code sets them with. */
+const CONTEXT_NAMES = ["guild", "botDm", "privateChannel"];
+const INTEGRATION_NAMES = ["guildInstall", "userInstall"];
+
+/**
+ * Limits Discord holds that the code does not set (any more). Comparing skips them, because
+ * Discord fills unset ones in, so a limit removed from the code would otherwise stay unseen. Only
+ * values Discord would not have filled in are noted: fewer than every context, or no server install.
+ */
+function unsetLimits(desired: Definition, stored: Definition): string[] {
+  const { contexts, integration_types } = stored as { contexts?: number[] | null; integration_types?: number[] | null };
+  const notes: string[] = [];
+  const note = (setting: string, values: number[], names: string[]) =>
+    notes.push(`${label(desired)} is limited to ${setting} ${values.map((v) => names[v] ?? v).join(", ")} on Discord, but the code does not set ${setting}`);
+  if (!("contexts" in desired) && contexts && contexts.length < CONTEXT_NAMES.length) note("contexts", contexts, CONTEXT_NAMES);
+  if (!("integration_types" in desired) && integration_types?.length && !integration_types.includes(0)) note("integrationTypes", integration_types, INTEGRATION_NAMES);
+  return notes;
+}
+
+/** The fields of a stored Command that make up its Definition; the rest (ids, version, fields Discord adds later) is never compared. */
+const DEFINITION_KEYS = [
+  "type",
+  "name",
+  "name_localizations",
+  "description",
+  "description_localizations",
+  "options",
+  "default_member_permissions",
+  "dm_permission",
+  "contexts",
+  "integration_types",
+  "nsfw",
+  "handler",
+] as const;
+
+function definitionOf(stored: Definition): Record<string, unknown> {
+  const from = stored as unknown as Record<string, unknown>;
+  return Object.fromEntries(DEFINITION_KEYS.filter((key) => key in from).map((key) => [key, from[key]]));
 }
 
 /**
  * Equal once Discord's filled-in defaults are ignored. `contexts` and `integration_types` are only
  * compared when the Definition sets them, since Discord defaults them from app settings.
+ * `dm_permission` never is: it is deprecated, and Discord derives it from `contexts`.
  */
 export function same(desired: Definition, current: Definition): boolean {
   const want = normalize(desired) as Record<string, unknown>;
-  const have = normalize(current) as Record<string, unknown>;
+  const have = normalize(definitionOf(current)) as Record<string, unknown>;
   for (const key of ["contexts", "integration_types"]) if (!(key in want)) delete have[key];
-  for (const key of ["id", "application_id", "version", "guild_id", "default_permission"]) delete have[key];
+  delete want.dm_permission;
+  delete have.dm_permission;
   return JSON.stringify(sortKeys(want)) === JSON.stringify(sortKeys(have));
 }
+
+/** Lists whose order means nothing, and which Discord may return in another one. */
+const SETS = new Set(["contexts", "integration_types", "channel_types"]);
 
 function normalize(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(normalize);
   if (value === null || typeof value !== "object") return value;
   const out: Record<string, unknown> = {};
-  for (const [key, v] of Object.entries(value)) if (!isDefault(key, v)) out[key] = normalize(v);
+  for (const [key, v] of Object.entries(value)) if (!isDefault(key, v)) out[key] = SETS.has(key) && Array.isArray(v) ? [...new Set(v as number[])].sort() : normalize(v);
   return out;
 }
 
@@ -240,18 +327,15 @@ export function summary(plan: SyncPlan): string {
   return hasChanges(plan) ? `${n.create} to create, ${n.update} to update, ${n.delete} to delete` : "Discord is up to date";
 }
 
-/** The plan as text: one line per change, grouped by target, then the totals. */
+/** The plan as text: one line per change or note, grouped by target, then the totals. */
 export function formatPlan(plan: SyncPlan, style: PlanStyle = plain): string {
   const sign = { create: "+", update: "~", delete: "-" };
   const lines: string[] = [];
   for (const t of plan.targets) {
     const tail = t.unchanged > 0 ? style("dim", ` (${t.unchanged} unchanged)`) : "";
-    if (t.changes.length === 0) {
-      lines.push(`${style("target", t.label)}: ${style("dim", "up to date")}${tail}`);
-      continue;
-    }
-    lines.push(`${style("target", t.label)}:${tail}`);
+    lines.push(`${style("target", t.label)}:${t.changes.length === 0 ? ` ${style("dim", "up to date")}` : ""}${tail}`);
     for (const c of t.changes) lines.push(`  ${style(c.kind, `${sign[c.kind]} ${c.label}`)}`);
+    for (const note of t.notes) lines.push(`  note: ${note}`);
   }
   lines.push(summary(plan));
   return lines.join("\n");

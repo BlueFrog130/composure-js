@@ -31,4 +31,4 @@ export const app = new App().events(async (c, event) => {
 
 `event` is a union: `switch (event.type)` narrows `event.data`. Unknown or malformed events arrive as `{ type: "unknown", raw }` and never throw. Repeated failures make Discord disable the events URL, so nothing about an event can break it.
 
-Each event is acknowledged with 204 right away and handled as Background Work. Errors are logged, not retried. The handler's `c` has `env`, `data`, `bot` and `waitUntil`. The path is `/events` unless you set `new App({ eventsPath })`. A bot has one events URL, so at most one App in a tree sets `events`.
+Each event is acknowledged with 204 right away and handled as Background Work. Errors are logged, not retried. The handler's `c` has `env`, `data`, `bot` and `waitUntil`. The path is `/events` unless you set `new App({ eventsPath })`; then set [`dev.eventsPath`](./local-dev#what-the-tunnel-exposes) too, to receive events in `vite dev`. A bot has one events URL, so at most one App in a tree sets `events`.

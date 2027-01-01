@@ -7,6 +7,8 @@ export {
   chatInput,
   component,
   type ComponentBuilder,
+  entryPoint,
+  type EntryPointBuilder,
   type InteractionBuilder,
   messageCommand,
   type MessageCommandBuilder,

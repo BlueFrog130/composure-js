@@ -37,6 +37,8 @@ Message bodies take a View, which is rendered and checked like a response, files
 
 - A failed request throws `DiscordApiError` with `status`, Discord's `code` (50013 is Missing Permissions) and the route template. It never contains the URL, which can hold a token.
 - Each attempt waits up to 10 seconds for an answer, then throws `RequestTimeoutError` (`new App({ requestTimeout })`, or `timeout` on a client built by hand).
+- When the network fails, it throws `TransportError` with the route template and the runtime's `code` (`ECONNRESET`, `ENOTFOUND`, ...), if it gave one. The runtime's own error is left out, since it can hold the URL.
+- An empty path parameter, `.` or `..` throws before anything is sent: the URL would name another endpoint.
 - Requests that are safe to repeat (everything but POST) are retried twice on a network error, a timeout or a 5xx. A POST is never retried, since it could send a message twice.
 - Discord's rate limit headers are tracked per bucket, so a request whose bucket is used up waits for it to reset instead of being refused. A 429 is waited out too. Either wait, when longer than 2 seconds (`maxRateLimitWait`), throws `RateLimitedError` instead: do slow work deferred.
 

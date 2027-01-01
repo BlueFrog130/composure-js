@@ -1,7 +1,7 @@
-import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { checkPlacement } from "composurejs/placement";
-import { normalizePath, type Plugin } from "vite";
+import type { Plugin } from "vite";
+import { findApp, PLUGIN_NAME } from "./app-module.ts";
 import { type DevOptions, setupDevLoop } from "./dev.ts";
 import { describeBreaks, diffLock, type HandlerLock, inCi, LOCK_FILE, lockOf, readLock, writeLock } from "./lock.ts";
 import { HandlerTransformError, loadModule, parseModule, relativePath, type ShippedHandler, transformHandlers } from "./transform.ts";
@@ -31,8 +31,10 @@ export interface ComposureOptions {
   handlerLock?: boolean;
 }
 
-/** What `server()` reads from `composure()`. */
+/** What `server()` and Sync read from `composure()`. */
 export interface ComposureApi {
+  /** The `app` option as given, readable before the config is resolved. */
+  app: string | undefined;
   /** The App module, absolute, once the config is resolved. */
   appFile(): string;
 }
@@ -43,8 +45,6 @@ function lineColumn(code: string, pos: number): { line: number; column: number }
   const lineStart = before.lastIndexOf("\n") + 1;
   return { line: before.split("\n").length, column: pos - lineStart };
 }
-
-const APP_FILES = ["src/app.tsx", "src/app.ts", "src/index.tsx", "src/index.ts"];
 
 /**
  * The composurejs Vite plugin, required to build a bot. Hoists Inline Handlers (`onClick={(c) => ..}`)
@@ -64,10 +64,10 @@ export default function composure(options: ComposureOptions = {}): Plugin<Compos
   let devLock: HandlerLock | undefined;
   const devWarned = new Set<string>();
   return {
-    name: "composurejs",
+    name: PLUGIN_NAME,
     // Before Oxc compiles TS and JSX, so hoisted handlers are copied as written.
     enforce: "pre",
-    api: { appFile: () => appFile },
+    api: { app: options.app, appFile: () => appFile },
 
     // Vite's host check lets exactly the tunnel's host through.
     config(_config, env) {
@@ -87,7 +87,7 @@ export default function composure(options: ComposureOptions = {}): Plugin<Compos
       root = config.root;
       command = config.command;
       lockFile = resolve(root, LOCK_FILE);
-      appFile = normalizePath(resolve(root, options.app ?? APP_FILES.find((f) => existsSync(resolve(root!, f))) ?? APP_FILES[0]!));
+      appFile = findApp(root, options.app);
     },
 
     configureServer(server) {
@@ -187,6 +187,7 @@ export default function composure(options: ComposureOptions = {}): Plugin<Compos
 }
 
 export { composure, HandlerTransformError, transformHandlers };
+export { type AppConfig, findApp, importAppModule, readAppConfig, type SourceConfig } from "./app-module.ts";
 export { server, SERVER_ENTRY, type ServerOptions } from "./server-plugin.ts";
 export type { DevOptions } from "./dev.ts";
 export type { NamedTunnelOption, Tunnel, TunnelOption, UrlTunnelOption } from "./tunnel.ts";

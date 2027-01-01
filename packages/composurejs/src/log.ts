@@ -110,8 +110,11 @@ function pretty(level: Level, { msg, ...fields }: LogEntry): string {
     if (isSerializedError(value)) stacks += `\n${stackOf(value)}`;
     else line += ` ${key}=${typeof value === "string" && !/[\s"=]/.test(value) ? value : JSON.stringify(value, jsonValue)}`;
   }
-  return line + stacks;
+  return line.replace(/\p{Cc}/gu, escaped) + stacks.replace(/[^\P{Cc}\n\t]/gu, escaped);
 }
+
+/** A control character as `\u001b`: logged values come from users, and must not add lines or drive the terminal. */
+const escaped = (char: string) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`;
 
 function stackOf(error: SerializedError): string {
   const own = error.stack ?? `${error.name}: ${error.message}`;
