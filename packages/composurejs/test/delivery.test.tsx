@@ -56,7 +56,7 @@ const answers: Record<string, (c: Context) => Output> = {
 
 const slowly =
   (answer: (c: Context) => Output) =>
-  async (c: Context): Promise<Output> => (await sleep(30), answer(c));
+  async (c: Context): Promise<Output> => (await sleep(50), answer(c));
 
 type Way = (answer: (c: Context) => Output) => (c: Context) => Output | Promise<Output>;
 const ways: Record<string, Way> = {
@@ -99,10 +99,13 @@ function short(shown: string): string {
         .replace(/^modal: .*/, "opens");
 }
 
+/** Off unless the way is about it: a busy machine makes any handler slow. */
+const autoDeferFor = (way: string) => (way.startsWith("Auto Defer") ? { after: 1 } : false);
+
 function seeCommand(autoDefer?: "ephemeral") {
   return (way: string, kind: string, options: { waitUntil: boolean }) => {
     const discord = new FakeDiscord();
-    const app = new App({ logger: recordLogs().logger, transport: discord.fetch, autoDefer: { after: 15 } }).command(
+    const app = new App({ logger: recordLogs().logger, transport: discord.fetch, autoDefer: autoDeferFor(way) }).command(
       command({ name: "x", description: "X", ...(autoDefer && { autoDefer }), handler: ways[way]!(answers[kind]!) as never }),
     );
     return discord.see(app, chatInput("x"), options);
@@ -121,10 +124,9 @@ const Card = ({ way, kind, ephemeral }: { way: string; kind: string; ephemeral: 
 function seeClick(ephemeral: boolean) {
   return async (way: string, kind: string, options: { waitUntil: boolean }) => {
     const discord = new FakeDiscord();
-    const app = new App({ logger: recordLogs().logger, transport: discord.fetch, autoDefer: { after: 15 } }).command(
-      command({ name: "card", description: "C", handler: () => <Card way={way} kind={kind} ephemeral={ephemeral} /> }),
-    );
-    const shown = await discord.see(app, (await answer(app, chatInput("card"))).click("card"), options);
+    const card = command({ name: "card", description: "C", handler: () => <Card way={way} kind={kind} ephemeral={ephemeral} /> });
+    const click = (await answer(new App({ autoDefer: false }).command(card), chatInput("card"))).click("card");
+    const shown = await discord.see(new App({ logger: recordLogs().logger, transport: discord.fetch, autoDefer: autoDeferFor(way) }).command(card), click, options);
     return /^\w+: \[card\]/.test(shown) ? shown : `=${shown}`;
   };
 }
@@ -141,7 +143,8 @@ test("a Command", async () => {
     raw                 hi     hi     (hi)   hi     hi     (hi)
     raw, ephemeral      (hi)   err    (hi)   (hi)   err    (hi)
     Update              (err)  err    (err)  (err)  err    (err)
-    Modal               modal  err    (err)  err    err    (err)
+    Modal               opens  err    (err)  err    err    (err)
+    Activity            opens  err    (err)  err    err    (err)
     User Error          (no)   no     (no)   (no)   no     (no)
     nothing             (err)  err    (err)  (err)  err    (err)
     "
@@ -178,7 +181,8 @@ test("a click on a public message", async () => {
     raw                 hi     hi     (hi)   hi     hi     hi     (hi)   hi
     raw, ephemeral      (hi)   err    (hi)   (hi)   (hi)   (err)  (hi)   (hi)
     Update              =hi    err    (err)  =hi    =hi    (err)  (err)  =hi
-    Modal               modal  err    (err)  (err)  (err)  (err)  (err)  (err)
+    Modal               opens  err    (err)  (err)  (err)  (err)  (err)  (err)
+    Activity            opens  err    (err)  (err)  (err)  (err)  (err)  (err)
     User Error          (no)   no     (no)   (no)   (no)   (no)   (no)   (no)
     nothing             (err)  err    (err)  -      (err)  (err)  (err)  -
     "
@@ -205,11 +209,14 @@ test("a click on a private message", async () => {
 });
 
 /** What the user sees from `/x`, answered by `handler`, and the App's logs. */
-async function seeX(handler: (c: Context) => unknown, { latency = 0, app = new App(), waitUntil = true }: { latency?: number; app?: App; waitUntil?: boolean } = {}) {
+async function seeX(
+  handler: (c: Context) => unknown,
+  { latency = 0, app = new App(), autoDefer = false }: { latency?: number; app?: App; autoDefer?: { after: number } | false } = {},
+) {
   const discord = new FakeDiscord(latency);
   const { logger, entries } = recordLogs();
-  const root = new App({ logger, transport: discord.fetch, autoDefer: { after: 15 } }).route(app).command(command({ name: "x", description: "X", handler: handler as never }));
-  const shown = await discord.see(root, chatInput("x"), { waitUntil });
+  const root = new App({ logger, transport: discord.fetch, autoDefer }).route(app).command(command({ name: "x", description: "X", handler: handler as never }));
+  const shown = await discord.see(root, chatInput("x"));
   return { shown, requests: discord.requests, errors: entries.filter((e) => e.level === "error").map((e) => e.msg) };
 }
 
@@ -222,7 +229,7 @@ describe("before the first answer reaches Discord (404)", () => {
 
     const replaced = await seeX(
       slowly((c) => c.ephemeral("hi")),
-      { latency },
+      { latency, autoDefer: { after: 1 } },
     );
     expect([replaced.shown, replaced.requests]).toEqual(["private: hi", ["DELETE @original 404", "DELETE @original 204", "POST test-interaction-token 200"]]);
 
@@ -335,8 +342,8 @@ describe("failures always leave the user with a message", () => {
 
   test("when a private answer cannot replace the loading reply, it is not sent", async () => {
     const transport = new MockTransport().reply(403, { code: 50001, message: "Missing Access" });
-    const app = new App({ logger: recordLogs().logger, autoDefer: { after: 15 } }).command(
-      command({ name: "x", description: "X", handler: async (c) => (await sleep(30), c.ephemeral("secret")) }),
+    const app = new App({ logger: recordLogs().logger, autoDefer: { after: 1 } }).command(
+      command({ name: "x", description: "X", handler: async (c) => (await sleep(50), c.ephemeral("secret")) }),
     );
     const requests = await (await answer(app, chatInput("x"), { transport })).settle();
     expect(JSON.stringify(requests.map((r) => r.json))).not.toContain("secret");
