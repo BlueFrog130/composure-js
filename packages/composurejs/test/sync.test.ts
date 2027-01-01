@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { App, command, group, messageCommand, option, type ScopedDefinition } from "composurejs";
+import { App, command, entryPoint, group, messageCommand, option, type ScopedDefinition } from "composurejs";
 import { MockTransport } from "composurejs/testing";
 import { apply, configFromEnv, counts, formatPlan, hasChanges, plan, same, type SyncConfig, SyncError, targets } from "composurejs/sync";
 
@@ -75,6 +75,10 @@ describe("targets", () => {
     ]);
   });
 
+  test("a guild that is not a guild id is an error, before any request", () => {
+    expect(() => targets(defs(ping), { ...config(), guild: "my-server" })).toThrow(new SyncError('"my-server" is not a guild id'));
+  });
+
   test("a Scope without guilds is an error naming the env var", () => {
     expect(() => targets(defs(debug), config())).toThrow(new SyncError('/debug has scope "dev", but COMPOSURE_SCOPE_DEV lists no guilds'));
   });
@@ -128,6 +132,94 @@ describe("plan", () => {
     const result = await plan(defs(ping), config(), { transport: transport.fetch });
     expect(hasChanges(result)).toBe(false);
     expect(formatPlan(result)).toBe("global: up to date (1 unchanged)\nDiscord is up to date");
+  });
+});
+
+describe("a second Sync against Discord's stored values plans nothing", () => {
+  const pick = command({
+    name: "pick",
+    description: "Pick",
+    contexts: ["privateChannel", "guild"],
+    integrationTypes: ["userInstall", "guildInstall"],
+    options: { where: option.channel("Where", { types: [5, 0] }) },
+    handler: () => "p",
+  });
+
+  test("lists that are sets are compared as sets, and dm_permission not at all", () => {
+    const definition = pick.definition() as unknown as { options: object[] };
+    expect(definition.options).toMatchObject([{ channel_types: [5, 0] }]);
+    const discord = stored({ ...definition, contexts: [0, 2], integration_types: [0, 1], dm_permission: false, options: [{ ...definition.options[0], channel_types: [0, 5] }] });
+    expect(same(pick.definition(), discord as never)).toBe(true);
+    expect(same({ ...ping.definition(), dm_permission: false } as never, stored(ping.definition()) as never)).toBe(true);
+    expect(same(pick.definition(), { ...discord, contexts: [0, 1] } as never)).toBe(false);
+  });
+
+  test("a field Discord adds later is no change", () => {
+    expect(same(ping.definition(), stored({ ...ping.definition(), something_new: true }) as never)).toBe(true);
+  });
+
+  test("the order of Options and Choices still counts", () => {
+    const of = (...choices: string[]) =>
+      command({ name: "c", description: "C", options: { o: option.string("O").choices(choices.map((v) => ({ name: v, value: v }))) }, handler: () => "c" }).definition();
+    expect(same(of("a", "b"), stored(of("b", "a")) as never)).toBe(false);
+  });
+
+  test("notes contexts and integration types the code no longer sets, without planning a change", async () => {
+    const reply = [stored({ ...ping.definition(), contexts: [0, 1] }), stored({ ...quote.definition(), integration_types: [1] }), stored(cookie.definition())];
+    const result = await plan(defs(ping, quote, cookie), config(), { transport: new MockTransport().reply(200, reply).fetch });
+    expect(hasChanges(result)).toBe(false);
+    expect(formatPlan(result)).toBe(
+      [
+        "global: up to date (3 unchanged)",
+        "  note: /ping is limited to contexts guild, botDm on Discord, but the code does not set contexts",
+        "  note: Quote (message) is limited to integrationTypes userInstall on Discord, but the code does not set integrationTypes",
+        "Discord is up to date",
+      ].join("\n"),
+    );
+  });
+});
+
+describe("the Entry Point", () => {
+  const launch = entryPoint({ name: "Launch", handler: "discord" });
+  /** What Discord creates by itself when Activities are enabled. */
+  const automatic = stored({ id: "77", type: 4, name: "Launch", description: "", handler: 2, contexts: null, name_localized: "Launch" });
+  const sync = async (cmds: Parameters<App["command"]>[0][], current: object[], cfg = config()) => {
+    const transport = new MockTransport().reply(200, current).reply(200, []);
+    const result = await plan(defs(...cmds), cfg, { transport: transport.fetch });
+    await apply(result, cfg, { transport: transport.fetch });
+    return { result, body: transport.requests.find((r) => r.method === "PUT")?.json };
+  };
+
+  test("one the App does not define is kept: never deleted, and sent back with the others", async () => {
+    const alone = await sync([ping], [stored(ping.definition()), automatic]);
+    expect(hasChanges(alone.result)).toBe(false);
+    expect(formatPlan(alone.result)).toBe(
+      ["global: up to date (1 unchanged)", "  note: Launch (Entry Point) is kept: the App defines no Entry Point", "Discord is up to date"].join("\n"),
+    );
+    expect(alone.body).toBeUndefined();
+
+    const withChange = await sync([ping], [automatic]);
+    expect(counts(withChange.result)).toEqual({ create: 1, update: 0, delete: 0 });
+    expect(withChange.body).toEqual([
+      { type: 1, name: "ping", description: "Pong" },
+      { id: "77", type: 4, name: "Launch", handler: 2, integration_types: [0] },
+    ]);
+  });
+
+  test("one the App defines is compared, and replaces the stored one whatever its name", async () => {
+    expect(hasChanges((await sync([launch], [automatic])).result)).toBe(false);
+    const renamed = await sync([entryPoint({ name: "Play", handler: (c) => c.launchActivity() })], [automatic]);
+    expect(renamed.result.targets[0]!.changes).toEqual([{ kind: "update", label: "Launch → Play (Entry Point)" }]);
+    expect(renamed.body).toEqual([{ id: "77", type: 4, name: "Play", handler: 1 }]);
+    const created = await sync([launch], []);
+    expect(created.result.targets[0]!.changes).toEqual([{ kind: "create", label: "Launch (Entry Point)" }]);
+    expect(created.body).toEqual([{ type: 4, name: "Launch", handler: 2 }]);
+  });
+
+  test("is not sent to a guild, and the plan says so", async () => {
+    const { result, body } = await sync([ping, launch], [], { ...config(), guild: DEV_GUILD });
+    expect(body).toEqual([{ type: 1, name: "ping", description: "Pong" }]);
+    expect(formatPlan(result)).toContain("  note: Launch (Entry Point) is not sent to a guild: Entry Points are global");
   });
 });
 
