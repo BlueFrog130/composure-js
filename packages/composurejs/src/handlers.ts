@@ -91,7 +91,9 @@ const describe = (value: unknown) =>
 /**
  * Gives an Inline Handler a stable id of your choosing: `onClick={named("toggle-role", (c) => ..)}`.
  * Generated ids change when the handler moves or captures something new, turning buttons already
- * sent into "outdated"; name the handlers of messages meant to last (role menus, polls).
+ * sent into "outdated"; name the handlers of messages meant to last (role menus, polls). A handler
+ * that already moved keeps its buttons with the generated id it had, as the build prints it:
+ * `named("_gSRbP8h", (c) => ..)`.
  */
 export function named<F extends (...args: any[]) => unknown>(id: string, handler: F): F {
   void handler;

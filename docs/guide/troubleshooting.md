@@ -23,6 +23,10 @@ Run `composure sync` (or set [`dev.guild`](./local-dev#options) while developing
 
 The button's handler id no longer exists, or its values no longer decode. Usually the handler moved, was renamed, or now captures something different. Use [`named()`](./views#ids-deploys-and-named) for messages meant to last.
 
+### `Buttons already sent would run another handler`
+
+Handlers were added, removed or reordered in a component, so a generated id now belongs to another one. Write the handler it belonged to as `named("_..", ..)`, as the message says ([The Handler Lock](./deploying#the-handler-lock)).
+
 ## Errors from your code
 
 ### `<Button onClick> got a function the build did not compile`

@@ -118,9 +118,11 @@ export const Profile = async ({ id }: { id: string }) => {
 
 ## Ids, deploys, and `named()`
 
-Messages stay in channels for months, so their buttons must keep working across deploys. A generated id is a hash of the file, the declaration around the handler (`Counter`), its position there, and what it captures. Editing the handler's body, or anything else in the file, keeps the id. Moving or renaming it, reordering handlers within one component, or capturing something new changes it. Old buttons then answer "This message is outdated.", never with the wrong handler.
+Messages stay in channels for months, so their buttons must keep working across deploys. A generated id is a hash of the file, the declaration around the handler (`Counter`), its position there, and what it captures. Editing the handler's body, or anything else in the file, keeps the id. Moving it to another component or file, renaming its component, or capturing something new changes it, and old buttons then answer "This message is outdated.".
 
-The [Handler Lock](./deploying#the-handler-lock) catches such changes before they ship. For messages meant to last, such as role menus or polls, give the handler a fixed id:
+Because the position counts, adding, removing or reordering handlers within one component hands their ids on. With **Delete** added above **Approve**, both capturing `id`, an **Approve** button in an old message now has the id of **Delete**.
+
+The [Handler Lock](./deploying#the-handler-lock) catches both before they ship, and prints the `named()` call that keeps the old buttons working. For messages meant to last, such as role menus or polls, give the handler a fixed id from the start:
 
 ```tsx twoslash
 import { Button, named, Row } from "composurejs"

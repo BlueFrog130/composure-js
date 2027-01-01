@@ -28,10 +28,28 @@ export default defineConfig({
 
 ### The Handler Lock
 
-`vite build` writes `composure.handlers.json` next to your config: every handler id the bot ships, where it is and what it captures. Commit it. When a change would drop an id, or change what a `named()` handler captures, buttons already sent with it would answer "This message is outdated.", so:
+`vite build` writes `composure.handlers.json` next to your config: every handler id the bot ships, where it is, what it captures, and a fingerprint of its code. Commit it. The next build compares the code with it, because buttons already sent depend on two things:
 
-- a local `vite build` warns, naming each handler, and updates the file, which then shows the removal in review;
-- with `CI` set, `vite build` fails instead and writes nothing. If the change is intended, build locally and commit the updated file; to keep the buttons working, give the handler a fixed id with [`named()`](./views#ids-deploys-and-named).
+- **The id still exists and captures the same.** Otherwise they answer "This message is outdated.".
+- **The id still belongs to the same handler.** A [generated id](./views#ids-deploys-and-named) is a position, so adding, removing or reordering handlers in a component can give it to another one. Old buttons would then run that one: an old **Approve** could delete.
+
+When a change breaks either, a local `vite build` warns, naming each handler, and updates the file, which then shows the change in review. With `CI` set, `vite build` fails instead and writes nothing:
+
+```
+Buttons already sent would run another handler, because handlers were added, removed or reordered around these:
+  - _gSRbP8h (src/panel.tsx: Panel): now runs the handler at src/panel.tsx:5:22; the one it ran is at src/panel.tsx:6:22: write it as named("_gSRbP8h", ..)
+```
+
+Do what it says to keep the buttons working. `named()` takes a generated id only while the lock lists it, and only for a handler that captures the same values:
+
+```tsx
+<Button onClick={(c) => remove(c, id)}>Delete</Button>
+<Button onClick={named("_gSRbP8h", (c) => approve(c, id))}>Approve</Button>
+```
+
+If the change is intended, build locally and commit the updated file.
+
+Editing a handler breaks nothing and only makes the file stale, which CI warns about. Formatting, comments and types are not in the fingerprint. What the build cannot see is one handler replaced by another in the same position, with nothing else changed there: that looks like an edit. Give the new one an id with `named()`. An edit to a component's last handler together with a new one after it looks like an insertion, so CI asks about it; build locally if it was not.
 
 `vite dev` warns as you edit. `composure({ handlerLock: false })` turns it off.
 

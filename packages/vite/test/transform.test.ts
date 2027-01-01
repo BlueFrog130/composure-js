@@ -125,6 +125,33 @@ describe("transformHandlers", () => {
     ).toThrow('named("a") is used twice in this module');
   });
 
+  test("named() keeps a generated id the lock lists, with the captures its custom_ids have", () => {
+    const code = (id: string, body: string) => `import { Button, named } from "composurejs"
+      export const V = ({ a, b }) => <><Button onClick={named("${id}", () => ${body})} /><Button onClick={() => a + b} /></>`;
+    const pinned = (id: string, body: string, entry?: Record<string, { where: string; captures: string[] }>) =>
+      transformHandlers(code(id, body), "/bot/src/v.tsx", { root: ROOT, locked: () => entry })?.handlers.map((h) => [h.id, h.captures]);
+    const lock = { _gSRbP8h: { where: "src/old.tsx: Old", captures: ["b", "a"] } };
+    // In the order the buttons already sent carry them, whatever order the code reads them in now.
+    expect(pinned("_gSRbP8h", "a + b", lock)?.[0]).toEqual(["_gSRbP8h", ["b", "a"]]);
+    expect(() => pinned("_gSRbP8h", "a", lock)).toThrow('named("_gSRbP8h", ..) captures [a], but the buttons already sent with this id carry [b, a] (composure.handlers.json)');
+    expect(() => pinned("_gSRbP8i", "a", lock)).toThrow("composure.handlers.json does not list this one");
+    // No lock to check against (handlerLock: false, or the App loaded for Sync).
+    expect(pinned("_gSRbP8i", "a")?.[0]).toEqual(["_gSRbP8i", ["a"]]);
+  });
+
+  test("a handler whose generated id is given to another gets a new one", () => {
+    const own = transformHandlers(`import { Button } from "composurejs"\nexport const V = ({ n }) => <><Button onClick={() => n} /></>`, "/bot/a.tsx", { root: ROOT })!.handlers[0]!
+      .id;
+    const both = transformHandlers(
+      `import { Button, named } from "composurejs"\nexport const V = ({ n }) => <><Button onClick={() => n * 2} /><Button onClick={named("${own}", () => n)} /></>`,
+      "/bot/a.tsx",
+      { root: ROOT },
+    )!.handlers.map((h) => h.id);
+    expect(both[1]).toBe(own);
+    expect(both[0]).toMatch(/^_[\w-]{7}$/);
+    expect(both[0]).not.toBe(own);
+  });
+
   test("a module-level or imported function is wrapped as a handler; a reference held there passes on", () => {
     const out = run(`import { Button } from "composurejs"\nimport { refresh } from "./refs"\nexport const V = () => <Button onClick={refresh} />`)!;
     expect(out).toContain(`onClick={(typeof refresh === "function" ? __composure_h0.bind([]) : refresh)}`);

@@ -8,15 +8,27 @@ import MagicString, { type SourceMap } from "magic-string";
 import { parseSync } from "oxc-parser";
 import { captureLocals } from "./captures.ts";
 import { HandlerTransformError } from "./errors.ts";
+import { fingerprint } from "./fingerprint.ts";
+import { type HandlerLock, LOCK_FILE } from "./lock.ts";
 import { declaredFunction, findScope, isFunction, type Node, type Scope, unwrap, walk } from "./scope.ts";
 
 export { HandlerTransformError } from "./errors.ts";
 
-/** One handler a module ships: its id, where it is, and what it captures (the Handler Lock records these). */
+/** One handler a module ships, as the Handler Lock compares it (lock.ts). */
 export interface ShippedHandler {
   id: string;
+  /** `file: owner`. */
   where: string;
   captures: string[];
+  /** What it does: {@link fingerprint}. */
+  hash: string;
+  /** Whether `named()` gave the id. */
+  named: boolean;
+  /** The handlers it is counted with, and its position there, which a generated id stands for. */
+  series: string;
+  ordinal: number;
+  /** `file:line:column`, for messages. */
+  at: string;
 }
 
 export interface TransformResult {
@@ -29,12 +41,16 @@ export interface TransformResult {
 const HANDLER_ATTRS = new Set(["onClick", "onSelect", "onSubmit"]);
 /** Ids given with named(); generated ids start with `_`, so the two never collide. */
 const NAMED_ID = /^[A-Za-z0-9-][A-Za-z0-9_-]{0,31}$/;
+/** A generated id, which named() takes to keep a handler's id where it moved to. */
+const GENERATED_ID = /^_[A-Za-z0-9_-]{7}$/;
 
 interface SiteBase {
   /** The handler's code, copied into its hoisted `make`. */
   closure: Node;
   /** The named declarations around it, and its position among the handlers there: both are in its id. */
   owner: string;
+  /** What its position is counted in: the owner, or its own count for local handlers. */
+  series: string;
   ordinal: number;
   attr: string;
   /** Member chains of enclosing-function bindings the closure reads (`count`, `item.id`). */
@@ -82,6 +98,8 @@ export function loadModule(path: string): Node | undefined {
 export interface TransformOptions {
   /** Generated ids hash the module path relative to this (Vite's root). */
   root?: string;
+  /** The Handler Lock, to check generated ids given to `named()` against. Unset, or without a lock: any is taken. */
+  locked?: () => HandlerLock | undefined;
 }
 
 /**
@@ -99,25 +117,38 @@ export function transformHandlers(
   if (!/\bon(?:Click|Select|Submit)\b|\bnamed\s*\(/.test(code)) return undefined;
   const program = parse();
   if (!program) return undefined;
-  const sites = collectSites(program, code);
+  const sites = collectSites(program, code, options.locked ?? (() => undefined));
   if (sites.length === 0) return undefined;
 
   const file = relativePath(id, options.root);
-  const ids = sites.map((site) => (site.kind === "named" ? site.name : generatedId(file, site)));
-  const handlers = sites.map((site, i) => ({ id: ids[i]!, where: `${file}: ${site.owner}`, captures: site.captures }));
+  const given = new Set(sites.flatMap((site) => (site.kind === "named" ? site.name : [])));
+  const handlers = sites.map((site): ShippedHandler => {
+    const named = site.kind === "named";
+    const { line, column } = lineColumn(code, site.closure.start);
+    return {
+      id: named ? site.name : generatedId(file, site, given),
+      where: `${file}: ${site.owner}`,
+      captures: site.captures,
+      hash: fingerprint(site.closure),
+      named,
+      series: site.series,
+      ordinal: site.ordinal,
+      at: `${file}:${line}:${column}`,
+    };
+  });
   const s = emit(code, program, sites, handlers);
   return { code: s.toString(), map: s.generateMap({ hires: true, source: id, includeContent: true }), handlers };
 }
 
 /** Every handler in the module, in source order. */
-function collectSites(program: Node, code: string): Site[] {
+function collectSites(program: Node, code: string, locked: () => HandlerLock | undefined): Site[] {
   const isNamed = namedCalls(program);
   const sites: Site[] = [];
   const ordinals = new Map<string, number>();
-  const position = (key: string) => {
-    const ordinal = ordinals.get(key) ?? 0;
-    ordinals.set(key, ordinal + 1);
-    return ordinal;
+  const position = (series: string) => {
+    const ordinal = ordinals.get(series) ?? 0;
+    ordinals.set(series, ordinal + 1);
+    return { series, ordinal };
   };
   const tagged = new Set<Node>();
 
@@ -147,7 +178,7 @@ function collectSites(program: Node, code: string): Site[] {
       ...(declared.kind === "function" && { block: scope.block! }),
       owner,
       // A local counts apart from the handlers in its body, which share its owner.
-      ordinal: position(`${owner}|local`),
+      ...position(`${owner}|local`),
       attr: "local",
       captures: captureLocals(fn, scopes.slice(0, at + 1), leaf.name, leaf.name),
     });
@@ -155,12 +186,12 @@ function collectSites(program: Node, code: string): Site[] {
 
   const prop = (leaf: Node, attr: string, owner: string, scopes: Scope[]) => {
     if (isFunction(leaf)) {
-      sites.push({ kind: "inline", closure: leaf, owner, ordinal: position(owner), attr, captures: captureLocals(leaf, scopes, attr) });
+      sites.push({ kind: "inline", closure: leaf, owner, ...position(owner), attr, captures: captureLocals(leaf, scopes, attr) });
     } else if (leaf.type === "Identifier") {
       const at = findScope(scopes, leaf.name);
       // Module scope, an import or a global: wrapped as a handler with no captures.
       if (at < 0) {
-        if (leaf.name !== "undefined") sites.push({ kind: "reference", closure: leaf, owner, ordinal: position(owner), attr, captures: [] });
+        if (leaf.name !== "undefined") sites.push({ kind: "reference", closure: leaf, owner, ...position(owner), attr, captures: [] });
       }
       // A parameter (a handler prop passed through a wrapper component) already holds a reference.
       else if (!scopes[at]!.params?.has(leaf.name)) local(leaf, scopes, at, attr);
@@ -179,9 +210,11 @@ function collectSites(program: Node, code: string): Site[] {
         for (const leaf of handlerLeaves(node.value.expression)) prop(leaf, node.name.name, owner, scopes);
       } else if (isNamed(node)) {
         const { name, fn } = namedArguments(node);
+        const pinned = GENERATED_ID.test(name) ? pinnedCaptures(name, locked(), node) : undefined;
         if (sites.some((s) => s.kind === "named" && s.name === name)) throw new HandlerTransformError(`named("${name}") is used twice in this module`, node.start);
         const owner = ownerOf(parents);
-        sites.push({ kind: "named", name, call: node, closure: fn, owner, ordinal: position(owner), attr: "named", captures: captureLocals(fn, scopes, `named("${name}")`) });
+        const captures = captureLocals(fn, scopes, `named("${name}")`);
+        sites.push({ kind: "named", name, call: node, closure: fn, owner, ...position(owner), attr: "named", captures: pinned ? pinned(captures) : captures });
       }
     },
   });
@@ -215,17 +248,46 @@ function namedArguments(call: Node): { name: string; fn: Node } {
         ? (nameArg.quasis[0].value.cooked as string)
         : undefined;
   if (name === undefined) throw new HandlerTransformError("named() needs a string literal id", call.start);
-  if (!NAMED_ID.test(name)) throw new HandlerTransformError(`named("${name}", ..): ids are 1-32 letters, digits, "_" or "-", not starting with "_"`, call.start);
+  if (!NAMED_ID.test(name) && !GENERATED_ID.test(name))
+    throw new HandlerTransformError(`named("${name}", ..): ids are 1-32 letters, digits, "_" or "-", not starting with "_"`, call.start);
   if (!fn || !isFunction(fn)) throw new HandlerTransformError(`named("${name}", ..) needs the handler written inline`, call.start);
   return { name, fn };
 }
 
-/** Never change what this hashes: generated ids are in the buttons of messages already sent (test/ids.test.ts). */
-const generatedId = (file: string, { owner, ordinal, attr, captures }: Site): string =>
-  `_${createHash("sha256")
-    .update(`${file}|${owner}|${ordinal}|${attr}|${captures.join(",")}`)
-    .digest("base64url")
-    .slice(0, 7)}`;
+/**
+ * For `named("_gSRbP8h", fn)`, a handler keeping the id it was generated with: the captures in the
+ * lock's order, which the custom_ids already sent have. Throws when they could not be decoded.
+ */
+function pinnedCaptures(id: string, lock: HandlerLock | undefined, call: Node): ((captures: string[]) => string[]) | undefined {
+  if (!lock) return undefined;
+  const entry = lock[id];
+  if (!entry) {
+    throw new HandlerTransformError(
+      `named("${id}", ..): ids starting with "_" are generated, and ${LOCK_FILE} does not list this one, so no button carries it. Choose an id of your own, or restore its entry from version control`,
+      call.start,
+    );
+  }
+  return (captures) => {
+    if ([...captures].sort().join() === [...entry.captures].sort().join()) return entry.captures;
+    throw new HandlerTransformError(
+      `named("${id}", ..) captures [${captures.join(", ")}], but the buttons already sent with this id carry [${entry.captures.join(", ")}] (${LOCK_FILE}), so they would not decode. Read exactly those values, or give the handler an id of its own`,
+      call.start,
+    );
+  };
+}
+
+/**
+ * Never change what this hashes: generated ids are in the buttons of messages already sent
+ * (test/ids.test.ts). Only an id `given` to another handler in the module by name is passed over,
+ * for the handler that took the position that one was generated for.
+ */
+function generatedId(file: string, { owner, ordinal, attr, captures }: Site, given: Set<string>): string {
+  const key = `${file}|${owner}|${ordinal}|${attr}|${captures.join(",")}`;
+  const hashed = (text: string) => `_${createHash("sha256").update(text).digest("base64url").slice(0, 7)}`;
+  let id = hashed(key);
+  for (let n = 2; given.has(id); n++) id = hashed(`${key}|${n}`);
+  return id;
+}
 
 /** The module with each site's handler hoisted after the imports. */
 function emit(code: string, program: Node, sites: Site[], handlers: ShippedHandler[]): MagicString {
@@ -287,6 +349,12 @@ function ownerOf(parents: Node[]): string {
     else if (p.type === "ExportDefaultDeclaration") names.push("default");
   }
   return names.join(".") || "(module)";
+}
+
+/** Line and column from 1, as editors and terminals count. */
+export function lineColumn(code: string, pos: number): { line: number; column: number } {
+  const before = code.slice(0, pos);
+  return { line: before.split("\n").length, column: pos - before.lastIndexOf("\n") };
 }
 
 export function relativePath(id: string, root: string | undefined): string {
