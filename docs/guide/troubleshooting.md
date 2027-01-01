@@ -13,7 +13,7 @@ Your bot answered with something Discord rejected, didn't answer within 3 second
 
 ### The Interactions Endpoint URL won't save
 
-Discord sends a signed PING to a new URL first. The server must be running and reachable, and `DISCORD_PUBLIC_KEY` must be the public key of that same application. A wrong key gets 401.
+Discord sends a signed PING to a new URL first. The server must be running and reachable, and `DISCORD_PUBLIC_KEY` must be the public key of that same application. A wrong key gets 401. A missing or malformed one gets 500; on Node and Bun the server also logs it at startup (`No usable Credentials`).
 
 ### Commands don't show up
 
@@ -75,7 +75,7 @@ Nothing was repointed, and the line says why: `DISCORD_TOKEN is not set` (add it
 
 ### `cloudflared failed: ...`
 
-No cloudflared could be found or downloaded. `no release is pinned for <platform>`: install cloudflared, or set `CLOUDFLARED_PATH` to it. `downloading cloudflared from ... failed`: GitHub could not be reached; retry, or install it. `does not match its pinned SHA-256`: the download was not the pinned release, and was not kept; install cloudflared yourself and report it.
+No cloudflared could be found or downloaded. `no release is pinned for <platform>`: install cloudflared, or set `CLOUDFLARED_PATH` to it. `downloading cloudflared from ... failed`: GitHub could not be reached; retry, or install it. `does not match its pinned SHA-256`: the download was not the pinned release, and was not kept; install cloudflared yourself and report it. (When the line ends in `replacing it`, the cached copy had changed since, and is downloaded again.)
 
 ### `tunnel failed: no registered connection from cloudflared within 30s (last: ...)`
 
