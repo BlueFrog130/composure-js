@@ -7,8 +7,9 @@ import type { Plugin, ViteDevServer } from "vite";
 import { devLog } from "./dev-log.ts";
 import { startDevSync } from "./dev-sync.ts";
 import { envFileWithToken, secretsOf, viteEnv } from "./env.ts";
-import { repoint } from "./repoint.ts";
+import { ENDPOINT_FIELDS, repoint } from "./repoint.ts";
 import { describeFailure, elapsed } from "./stage.ts";
+import { gateTunnel } from "./tunnel-gate.ts";
 import { type Tunnel, tunnelFor, type TunnelOption } from "./tunnel.ts";
 
 /**
@@ -26,6 +27,11 @@ export interface DevOptions {
   guild?: string;
   /** Which tunnel to open. Default `"quick"`. See {@link TunnelOption}. */
   tunnel?: TunnelOption;
+  /**
+   * The App's `eventsPath`, when it sets one. Through the tunnel `vite dev` answers only POSTs to
+   * `/interactions` and this path (ADR 0034). Default `/events`.
+   */
+  eventsPath?: string;
   /** Tests only: REST requests to Discord. Under Vitest the Dev Loop runs only with this set. */
   transport?: Transport;
 }
@@ -46,6 +52,14 @@ export function setupDevLoop(server: ViteDevServer, dev: DevOptions, appFile: st
 
   const setup = tunnelFor(dev.tunnel);
   if (!setup) return;
+  const endpoints = [...Object.values(ENDPOINT_FIELDS), dev.eventsPath ?? "/events"];
+  const paths = new Set(endpoints);
+  // Without an httpServer (Vite's middleware mode) no tunnel is opened either.
+  if (server.httpServer) {
+    gateTunnel(server.httpServer, paths, () =>
+      log.warn(`refused a POST through the tunnel: only ${endpoints.join(" and ")} are served there. Set dev.eventsPath if the App sets eventsPath.`),
+    );
+  }
   let tunnel: Tunnel | undefined;
   let closed = false;
   // Only once the server listens: the tunnel needs its port, and Discord PINGs a new endpoint.
@@ -55,6 +69,9 @@ export function setupDevLoop(server: ViteDevServer, dev: DevOptions, appFile: st
       const { port } = server.httpServer!.address() as AddressInfo;
       tunnel = await setup.open({ ...log, port, root: server.config.root, tunnelToken: secrets.tunnelToken });
       if (closed) return void tunnel.close();
+      // Repoint sends Discord to paths under the tunnel's URL, which may have a path of its own.
+      const prefix = new URL(tunnel.url).pathname.replace(/\/$/, "");
+      if (prefix) for (const path of endpoints) paths.add(prefix + path);
       log.info(`tunnel connected ${tunnel.url} (${elapsed(since)})`);
       await repoint({ ...log, tunnel, application: dev.application, token: secrets.token, publicKey: secrets.publicKey, transport: dev.transport, since });
     })().catch((error: unknown) => log.warn(describeFailure(error)));
