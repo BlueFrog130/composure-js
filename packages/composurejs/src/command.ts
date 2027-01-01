@@ -2,12 +2,13 @@ import type {
   APIApplicationCommandSubcommandOption,
   APIMessage,
   APIMessageApplicationCommandInteraction,
+  APIPrimaryEntryPointCommandInteraction,
   APIUserApplicationCommandInteraction,
   Locale as DiscordLocale,
   RESTPostAPIApplicationCommandsJSONBody,
 } from "discord-api-types/v10";
 import type { Context } from "./context.ts";
-import { type ChatInputInteraction, CommandType } from "./discord.ts";
+import { type ChatInputInteraction, CommandType, ResponseType } from "./discord.ts";
 import { AppConfigError } from "./errors.ts";
 import {
   checkLength,
@@ -27,6 +28,7 @@ import type { Env, MaybePromise } from "./types.ts";
 export type CommandContext<E extends Env = Env> = Context<E, ChatInputInteraction>;
 export type UserCommandContext<E extends Env = Env> = Context<E, APIUserApplicationCommandInteraction>;
 export type MessageCommandContext<E extends Env = Env> = Context<E, APIMessageApplicationCommandInteraction>;
+export type EntryPointContext<E extends Env = Env> = Context<E, APIPrimaryEntryPointCommandInteraction>;
 
 /** Where a Command can be used. */
 export type InteractionContext = "guild" | "botDm" | "privateChannel";
@@ -173,8 +175,36 @@ export interface MessageCommand<E extends Env = Env> {
   definition(): RESTPostAPIApplicationCommandsJSONBody;
 }
 
+/** Always global, so it takes no `scope`. */
+export interface EntryPointConfig<E extends Env> extends Omit<TopLevelConfig, "scope"> {
+  /** Auto Defer for it (ADR 0027). An Activity cannot launch once deferred, so turn it off when `handler` is slow to launch one. */
+  autoDefer?: AutoDeferSetting;
+  /** 1-32 characters, shown in the App Launcher as is. */
+  name: string;
+  /** 1-100 characters. */
+  description?: string;
+  /** The name and description per locale. */
+  localizations?: Localizations<{ name?: string; description?: string }>;
+  /**
+   * Who answers. `"discord"`: Discord launches the Activity and posts a message about it, without
+   * asking the bot. A function: the bot answers, with `c.launchActivity()` or anything else.
+   */
+  handler: "discord" | ((c: EntryPointContext<E>) => MaybePromise<Output>);
+}
+
+/** The Command that opens the app's Activity from Discord's App Launcher. */
+export interface EntryPoint<E extends Env = Env> {
+  readonly autoDefer: AutoDeferSetting | undefined;
+  readonly kind: "entryPoint";
+  readonly type: typeof CommandType.PrimaryEntryPoint;
+  readonly name: string;
+  readonly topLevel: TopLevelConfig;
+  handler(c: EntryPointContext<E>): MaybePromise<Output>;
+  definition(): RESTPostAPIApplicationCommandsJSONBody;
+}
+
 /** Anything listed with `app.command(..)`. */
-export type AnyCommand<E extends Env = Env> = Command<E, any> | Group<E> | UserCommand<E> | MessageCommand<E>;
+export type AnyCommand<E extends Env = Env> = Command<E, any> | Group<E> | UserCommand<E> | MessageCommand<E> | EntryPoint<E>;
 
 /** Defines a chat input Command; its handler's Option values are inferred from `options`. */
 export function command<O extends Options = {}, E extends Env = Env>(config: CommandConfig<E, O>): Command<E, O> {
@@ -293,6 +323,38 @@ export function messageCommand<E extends Env = Env>(config: MessageCommandConfig
   };
 }
 
+/**
+ * Defines the Entry Point: how users open the app's Activity from Discord's App Launcher
+ * (ADR 0040). For apps with Activities enabled; an app has one, always global.
+ */
+export function entryPoint<E extends Env = Env>(config: EntryPointConfig<E>): EntryPoint<E> {
+  const { name, description, handler } = config;
+  const path = `Entry Point "${name}"`;
+  checkLength("Entry Point name", name, 1, 32);
+  if (description !== undefined) checkLength(`${path} description`, description, 1, 100);
+  const topLevel = pickTopLevel(config);
+  if (topLevel.scope !== undefined) throw new AppConfigError(`${path}: it is always global, so it takes no scope`);
+  const own = ownLocales(path, config.localizations, "entryPoint");
+  return {
+    kind: "entryPoint",
+    autoDefer: config.autoDefer,
+    type: CommandType.PrimaryEntryPoint,
+    name,
+    topLevel,
+    // Discord sends no Interaction with "discord", except while it still stores the other handler.
+    handler: handler === "discord" ? () => ({ type: ResponseType.LaunchActivity }) : handler,
+    definition: () =>
+      ({
+        type: CommandType.PrimaryEntryPoint,
+        name,
+        ...(description !== undefined && { description }),
+        handler: handler === "discord" ? 2 : 1,
+        ...own,
+        ...topLevelDefinition(topLevel),
+      }) as RESTPostAPIApplicationCommandsJSONBody,
+  };
+}
+
 function subcommandDefinition(command: Command<any>): APIApplicationCommandSubcommandOption {
   const locales = command[LOCALES];
   return {
@@ -316,8 +378,8 @@ export interface Locales {
   options: Record<string, OptionLocales>;
 }
 
-/** Checks one definition's own Localizations by its rules (`chat`: lowercase names; `menu`: any 1-32 characters). */
-function ownLocales(path: string, localizations: Localizations<{ name?: string; description?: string }> | undefined, kind: "chat" | "menu"): OwnLocales {
+/** Checks one definition's own Localizations by its rules (`chat`: lowercase names; others: any 1-32 characters; `menu`: no description). */
+function ownLocales(path: string, localizations: Localizations<{ name?: string; description?: string }> | undefined, kind: "chat" | "menu" | "entryPoint"): OwnLocales {
   const own: OwnLocales = {};
   for (const [locale, l] of Object.entries(localizations ?? {}) as [string, { name?: string; description?: string }][]) {
     if (l.name !== undefined) {
