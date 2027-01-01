@@ -338,7 +338,7 @@ async function runDeferred<E extends Env>(built: Built<E>, c: Context<E>, deferr
       throw new ResponseError("Ephemerality is decided when deferring, as Discord fixes it then: c.defer(work, { ephemeral: true })");
     }
     if (isDeferred(output)) throw new ResponseError("Deferred work cannot defer again");
-    if ((output as { type?: unknown }).type === ResponseType.LaunchActivity) {
+    if ((output as { type?: unknown } | undefined)?.type === ResponseType.LaunchActivity) {
       throw new ResponseError("An Activity cannot launch after c.defer or c.deferUpdate: return c.launchActivity() from the handler itself");
     }
     const body = await toMessageBody(output, { route: c[ROUTE] });
