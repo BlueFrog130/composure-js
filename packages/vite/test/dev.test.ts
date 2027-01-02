@@ -1,11 +1,11 @@
 // The Dev Loop against a real `vite dev` server and a throwaway bot project. Discord is a recording
 // Transport and the Tunnel a stand-in: nothing leaves the machine.
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer as createHttpServer, request as httpRequest, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, test } from "vitest";
-import { createLogger, createServer, type InlineConfig, type ViteDevServer } from "vite";
+import { createLogger, createServer, type InlineConfig, type Plugin, type ViteDevServer } from "vite";
 import { chatInput, TestKey, TestResponse } from "composurejs/testing";
 import composure, { type DevOptions, server as serverPlugin, type Tunnel } from "../src/index.ts";
 
@@ -59,7 +59,8 @@ function discord(events: string[] = [], answer: Answer = () => undefined) {
   return { calls, transport };
 }
 
-async function start(dev: DevOptions | undefined, logs: string[] = [], extra: InlineConfig = {}) {
+/** `vite dev` with composure() and `others`: server() unless a test is about another platform. */
+async function start(dev: DevOptions | undefined, logs: string[] = [], extra: InlineConfig = {}, others: Plugin[] = [serverPlugin()]) {
   const logger = createLogger("info");
   logger.info = (msg) => void logs.push(msg);
   logger.warn = (msg) => void logs.push(msg);
@@ -67,7 +68,7 @@ async function start(dev: DevOptions | undefined, logs: string[] = [], extra: In
     root: dir,
     configFile: false,
     customLogger: logger,
-    plugins: [composure(dev === undefined ? {} : { dev }), serverPlugin()],
+    plugins: [composure(dev === undefined ? {} : { dev }), ...others],
     server: { port: 0, host: "127.0.0.1", hmr: false },
     ...extra,
   });
@@ -263,16 +264,109 @@ describe("vite dev", { timeout: 30_000 }, () => {
     expect(logs.join("\n")).toContain("rate limited; retrying in 0.4s");
   });
 
-  test("Repoint: a 400 with another application's DISCORD_PUBLIC_KEY fails naming the key", async () => {
-    const { calls, transport } = discord([], (request) => (request.method === "PATCH" ? Response.json({ code: 50035, message: "Invalid Form Body" }, { status: 400 }) : undefined));
-    project({ DISCORD_TOKEN: "t", DISCORD_PUBLIC_KEY: other.publicKey });
+  test("credentials: another application's public key fails before the tunnel opens, naming both places", async () => {
+    const { calls, transport } = discord();
+    project({ DISCORD_TOKEN: "the-bot-token", DISCORD_PUBLIC_KEY: other.publicKey });
     const logs: string[] = [];
-    const port = await start({ application: APP_ID, tunnel: local(), transport }, logs);
+    let opened = false;
+    const port = await start({ application: APP_ID, tunnel: async (p) => ((opened = true), local()(p)), transport }, logs);
     await until(() => logs.some((l) => l.includes("failed")));
-    expect(calls.filter((c) => c.method === "PATCH")).toHaveLength(1);
-    expect(logs.join("\n")).toContain(`repoint failed: DISCORD_PUBLIC_KEY is not the public key of application ${APP_ID}`);
+    expect(logs.join("\n")).toContain(
+      `credentials failed: DISCORD_PUBLIC_KEY (.env.local) is not the public key of application ${APP_ID}, whose token is DISCORD_TOKEN (.env.local), so the App would reject everything Discord sends. Both must be the Dev Application's; its key is ${key.publicKey}.`,
+    );
+    expect(logs.join("\n")).not.toContain("the-bot-token");
+    expect([opened, calls.map((c) => c.method)]).toEqual([false, ["GET"]]);
     // vite dev keeps serving.
     expect((await post(port, "{}")).status).toBe(401);
+  });
+
+  test("credentials: a token Discord rejects fails before the tunnel opens", async () => {
+    const { transport } = discord([], () => Response.json({ code: 0, message: "401: Unauthorized" }, { status: 401 }));
+    project({ DISCORD_TOKEN: "the-bot-token" });
+    const logs: string[] = [];
+    await start({ application: APP_ID, tunnel: local(), transport }, logs);
+    await until(() => logs.some((l) => l.includes("failed")));
+    expect(logs.join("\n")).toContain("credentials failed: Discord rejected DISCORD_TOKEN (.env.local): reset it");
+    expect(logs.join("\n")).not.toMatch(/the-bot-token|tunnel connected/);
+  });
+
+  test("credentials: a missing public key is the Dev Application's, read with the token; the env files stay as they are", async () => {
+    const { calls, transport } = discord();
+    project({ DISCORD_TOKEN: "t", DISCORD_PUBLIC_KEY: "" });
+    const written = readFileSync(`${dir}.env.local`, "utf8");
+    const logs: string[] = [];
+    const port = await start({ application: APP_ID, guild: GUILD, tunnel: local(), transport }, logs);
+    await until(() => logs.some((l) => l.includes("Dev Application")));
+    expect(logs.join("\n")).toContain(`DISCORD_PUBLIC_KEY is not set: using application ${APP_ID}'s, read with DISCORD_TOKEN`);
+    expect((await ask(port, chatInput("hello"))).status).toBe(200);
+    expect(readFileSync(`${dir}.env.local`, "utf8")).toBe(written);
+    // dev Sync, the check and Repoint share one read of the application.
+    expect(calls.filter((c) => c.method === "GET" && c.path === "/applications/@me")).toHaveLength(1);
+  });
+
+  test("credentials: no public key is taken from a token that is not dev.application's", async () => {
+    const { transport } = discord();
+    project({ DISCORD_TOKEN: "t", DISCORD_PUBLIC_KEY: "" });
+    const logs: string[] = [];
+    const port = await start({ application: "1111111111111111111", tunnel: local(), transport }, logs);
+    await until(() => logs.some((l) => l.includes("by hand")));
+    expect((await post(port, "{}")).status).toBe(500);
+    expect(logs.join("\n")).not.toContain("DISCORD_PUBLIC_KEY is not set: using");
+  });
+
+  test("credentials: without server(), a missing public key is logged as the line to add", async () => {
+    const { transport } = discord();
+    project({ DISCORD_TOKEN: "t", DISCORD_PUBLIC_KEY: "" });
+    writeFileSync(`${dir}wrangler.jsonc`, "{}");
+    const logs: string[] = [];
+    await start({ application: APP_ID, tunnel: false, transport }, logs, {}, []);
+    await until(() => logs.some((l) => l.includes("DISCORD_PUBLIC_KEY")));
+    expect(logs.join("\n")).toContain(`DISCORD_PUBLIC_KEY=${key.publicKey}`);
+  });
+
+  test("a Worker: warns about .dev.vars, which hides .env.local, and checks the key it holds", async () => {
+    const { transport } = discord();
+    project({ DISCORD_TOKEN: "t" });
+    writeFileSync(`${dir}wrangler.jsonc`, "{}");
+    writeFileSync(`${dir}.dev.vars`, `DISCORD_PUBLIC_KEY=${other.publicKey}\n`);
+    const logs: string[] = [];
+    await start({ application: APP_ID, tunnel: false, transport }, logs, {}, []);
+    await until(() => logs.some((l) => l.includes("failed")));
+    expect(logs.join("\n")).toContain("The Worker reads .dev.vars and, because that file exists, not .env.local");
+    expect(logs.join("\n")).toContain("credentials failed: DISCORD_PUBLIC_KEY (.dev.vars) is not the public key");
+  });
+
+  test("a Worker: warns when the public key is set only in the shell, which the Worker does not see", async () => {
+    const { transport } = discord();
+    project({ DISCORD_TOKEN: "t", DISCORD_PUBLIC_KEY: "" });
+    writeFileSync(`${dir}wrangler.jsonc`, "{}");
+    const message = "DISCORD_PUBLIC_KEY is set only in the environment";
+    process.env.DISCORD_PUBLIC_KEY = key.publicKey;
+    try {
+      const logs: string[] = [];
+      await start({ tunnel: false, transport }, logs, {}, []);
+      expect(logs.join("\n")).toContain(message);
+      await server!.close();
+      // On Node it is the App's env.
+      const node: string[] = [];
+      await start({ tunnel: false, transport }, node);
+      expect(node.join("\n")).not.toContain(message);
+    } finally {
+      delete process.env.DISCORD_PUBLIC_KEY;
+    }
+  });
+
+  test("composure() alone says which plugin to add", async () => {
+    project();
+    const logs: string[] = [];
+    const vitest = process.env.VITEST;
+    delete process.env.VITEST;
+    try {
+      await start(undefined, logs, {}, []);
+    } finally {
+      process.env.VITEST = vitest;
+    }
+    expect(logs.join("\n")).toContain('Add server() from "@composurejs/vite" (Node, Bun) or cloudflare() from "@cloudflare/vite-plugin" (Workers) to plugins.');
   });
 
   test("a Tunnel that fails names its stage, and vite dev keeps serving", async () => {

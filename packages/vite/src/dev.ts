@@ -1,12 +1,13 @@
-// The Dev Loop (ADR 0031): in `vite dev`, opens the Tunnel, points the Dev Application's endpoint
-// at it (Repoint), and syncs Commands to the dev guild on start and whenever the code changes.
+// The Dev Loop (ADR 0031): in `vite dev`, checks the credentials, opens the Tunnel, points the Dev
+// Application's endpoint at it (Repoint), and syncs Commands to the dev guild on start and whenever the code changes.
 // Serving the App is another plugin's: `server()`, or `@cloudflare/vite-plugin`.
 import type { AddressInfo } from "node:net";
 import type { Transport } from "composurejs";
 import type { Plugin, ViteDevServer } from "vite";
+import { applicationReader, checkCredentials } from "./dev-application.ts";
 import { devLog } from "./dev-log.ts";
 import { startDevSync } from "./dev-sync.ts";
-import { envFileWithToken, secretsOf, viteEnv } from "./env.ts";
+import { envProblems, findVariable, findWorkerVariable, isWorker, secretsOf, viteEnv } from "./env.ts";
 import { ENDPOINT_FIELDS, repoint } from "./repoint.ts";
 import { describeFailure, elapsed } from "./stage.ts";
 import { gateTunnel } from "./tunnel-gate.ts";
@@ -36,22 +37,44 @@ export interface DevOptions {
   transport?: Transport;
 }
 
-/**
- * Sets the Tunnel, Repoint and dev Sync up on a dev server. `appFile`: the module exporting the
- * App. `hoist` makes the plugin dev Sync loads the App with.
- */
-export function setupDevLoop(server: ViteDevServer, dev: DevOptions, appFile: string, hoist: () => Plugin): void {
-  const log = devLog(server.config.logger);
-  const secrets = secretsOf(viteEnv(server.config));
-  // Vite loads `.env` in every mode, so a production token left there reaches `vite dev`.
-  if (envFileWithToken(server.config)) {
-    log.warn(".env sets DISCORD_TOKEN, and Vite loads .env in every mode: keep the Dev Application's secrets in .env.local and production's in .env.production.local.");
-  }
+/** What the Dev Loop needs to know of the plugin that runs it. */
+export interface DevLoopApp {
+  /** The module exporting the App. */
+  appFile: string;
+  /** Makes the plugin dev Sync loads the App with. */
+  hoist(): Plugin;
+  /** Gives the App a variable its env files lack; undefined when `server()` does not serve it. */
+  provide: ((name: string, value: string) => void) | undefined;
+}
 
-  if (dev.guild) startDevSync(server, { ...log, guild: dev.guild, application: dev.application, token: secrets.token, transport: dev.transport, appFile, plugin: hoist });
+/** Sets the credentials check, the Tunnel, Repoint and dev Sync up on a dev server. */
+export function setupDevLoop(server: ViteDevServer, dev: DevOptions, { appFile, hoist, provide }: DevLoopApp): void {
+  const { config } = server;
+  const log = devLog(config.logger);
+  const secrets = secretsOf(viteEnv(config));
+  const { token } = secrets;
+  const worker = !provide && isWorker(config.root);
+  for (const problem of envProblems(config, worker)) log.warn(problem);
+
+  const readApplication = token ? applicationReader(token, { ...log, transport: dev.transport }) : undefined;
+  if (dev.guild) startDevSync(server, { ...log, guild: dev.guild, application: dev.application, token, readApplication, transport: dev.transport, appFile, plugin: hoist });
+
+  /** The token's application, its public key checked; undefined without a token or `dev.application`. */
+  const checked = async () => {
+    if (!readApplication || !dev.application) return undefined;
+    return checkCredentials({
+      ...log,
+      application: dev.application,
+      readApplication,
+      tokenFrom: findVariable("DISCORD_TOKEN", config)?.from ?? "the environment",
+      publicKey: (worker ? findWorkerVariable : findVariable)("DISCORD_PUBLIC_KEY", config),
+      provide: provide && ((key) => provide("DISCORD_PUBLIC_KEY", key)),
+    });
+  };
+  const failed = (error: unknown) => log.warn(describeFailure(error));
 
   const setup = tunnelFor(dev.tunnel);
-  if (!setup) return;
+  if (!setup) return void checked().catch(failed);
   const endpoints = [...Object.values(ENDPOINT_FIELDS), dev.eventsPath ?? "/events"];
   const paths = new Set(endpoints);
   // Without an httpServer (Vite's middleware mode) no tunnel is opened either.
@@ -67,14 +90,16 @@ export function setupDevLoop(server: ViteDevServer, dev: DevOptions, appFile: st
     const since = Date.now();
     void (async () => {
       const { port } = server.httpServer!.address() as AddressInfo;
-      tunnel = await setup.open({ ...log, port, root: server.config.root, tunnelToken: secrets.tunnelToken });
+      const me = await checked();
+      if (closed) return;
+      tunnel = await setup.open({ ...log, port, root: config.root, tunnelToken: secrets.tunnelToken });
       if (closed) return void tunnel.close();
       // Repoint sends Discord to paths under the tunnel's URL, which may have a path of its own.
       const prefix = new URL(tunnel.url).pathname.replace(/\/$/, "");
       if (prefix) for (const path of endpoints) paths.add(prefix + path);
       log.info(`tunnel connected ${tunnel.url} (${elapsed(since)})`);
-      await repoint({ ...log, tunnel, application: dev.application, token: secrets.token, publicKey: secrets.publicKey, transport: dev.transport, since });
-    })().catch((error: unknown) => log.warn(describeFailure(error)));
+      await repoint({ ...log, tunnel, application: dev.application, token, me, transport: dev.transport, since });
+    })().catch(failed);
   });
   server.httpServer?.once("close", () => {
     closed = true;

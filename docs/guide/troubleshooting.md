@@ -5,6 +5,8 @@ description: "Why Discord says \"This interaction failed\", why commands don't s
 
 # Troubleshooting
 
+Start with `composure doctor`, or `composure doctor --mode development` for your Dev Application: it checks the env files, the key, the token, the servers, the endpoint and the App, and [says what to fix](./deploying#composure-doctor).
+
 ## In Discord
 
 ### "This interaction failed"
@@ -13,7 +15,7 @@ Your bot answered with something Discord rejected, didn't answer within 3 second
 
 ### The Interactions Endpoint URL won't save
 
-Discord sends a signed PING to a new URL first. The server must be running and reachable, and `DISCORD_PUBLIC_KEY` must be the public key of that same application. A wrong key gets 401. A missing or malformed one gets 500; on Node and Bun the server also logs it at startup (`No usable Credentials`).
+`composure endpoint` and the Developer Portal refuse it for the same reasons. Discord sends a signed PING to a new URL first. The server must be running and reachable, and `DISCORD_PUBLIC_KEY` must be the public key of that same application. A wrong key gets 401. A missing or malformed one gets 500; on Node and Bun the server also logs it at startup (`No usable Credentials`).
 
 ### Commands don't show up
 
@@ -77,6 +79,16 @@ Set `DISCORD_TOKEN`, or pass `credentials: { publicKey, token }` to the App.
 
 Short waits are handled. `RateLimitedError` means the rate limit ends more than 2 seconds from now: slow down, or do the work deferred or in the background and raise `maxRateLimitWait` on the App.
 
+## The build
+
+### `composure() only compiles the App; the plugin next to it serves and builds it.`
+
+`plugins` has only `composure()`. Add `server()` from `@composurejs/vite` for Node and Bun, or `cloudflare()` from `@cloudflare/vite-plugin` for Workers. `vite dev` warns with the same words.
+
+### `src/app.tsx must export the App as app or as its default export`
+
+`server()` serves that module's App, and [Sync](./deploying#sync) reads its Commands there. Export it, or name the module that does with `composure({ app: "src/bot.ts" })`. `src/app.tsx does not exist` has the same fix.
+
 ## The Dev Loop
 
 `vite dev` logs one `[composure]` line per stage ([Local development](./local-dev#what-vite-dev-does)). A stage that fails logs `<stage> failed: ...` with what it last saw, and the server keeps running: fix the cause and restart `vite dev`.
@@ -107,7 +119,7 @@ The quick tunnel connected, but its hostname was never published, or the nameser
 
 ### `probe failed: no 401 from <url>/interactions within 30s (last: ...)`
 
-The tunnel is up, but the App didn't answer through it. `HTTP 403`: Vite's host check blocked the tunnel's host; with a tunnel function, add its host to `server.allowedHosts`. `HTTP 404`: nothing serves the App: add `server()` (Node, Bun) or `cloudflare()` (Workers) next to `composure()`. `HTTP 500`: the App failed to load or has no `DISCORD_PUBLIC_KEY` (check `.env.local`, and the terminal for the error). `HTTP 530`: Cloudflare cannot route the hostname to a running tunnel. `ECONNREFUSED`, `ETIMEDOUT`: the tunnel's address can't be reached from here.
+The tunnel is up, but the App didn't answer through it. `HTTP 403`: Vite's host check blocked the tunnel's host; with a tunnel function, add its host to `server.allowedHosts`. `HTTP 404`: nothing serves the App (`vite dev` also says so at start when `composure()` is the only plugin): add `server()` (Node, Bun) or `cloudflare()` (Workers) next to `composure()`. `HTTP 500`: the App failed to load or has no `DISCORD_PUBLIC_KEY` (check `.env.local`, and the terminal for the error). `HTTP 530`: Cloudflare cannot route the hostname to a running tunnel. `ECONNREFUSED`, `ETIMEDOUT`: the tunnel's address can't be reached from here.
 
 ### `refused a POST through the tunnel: only /interactions and /events are served there.`
 
@@ -121,19 +133,35 @@ You opened `vite dev` at an address other than `localhost`, such as your machine
 
 Discord's rate limit on editing the application, usually after several restarts in a row. The plugin waits it out; nothing to do.
 
-### `repoint failed: DISCORD_PUBLIC_KEY is not the public key of application <id>`
+### `credentials failed: DISCORD_PUBLIC_KEY (..) is not the public key of application <id>, whose token is DISCORD_TOKEN (..)`
 
-Discord's PING was rejected because the App verifies with another application's key. Copy the Dev Application's Public Key into `.env.local`.
+The two are from different applications, so the App would reject everything Discord sends, and no tunnel was opened. The message names where each is set and the key that goes with the token. Put the Dev Application's in `.env.local`, and remove a variable your shell sets, which wins over it.
+
+### `credentials failed: Discord rejected DISCORD_TOKEN (..)`
+
+Reset the bot token in the Developer Portal and update it where the message says it is set. `credentials failed: reading the token's application: ...` means Discord could not be asked.
+
+### `DISCORD_PUBLIC_KEY is not set: using application <id>'s, read with DISCORD_TOKEN`
+
+Nothing to fix. `vite dev` found the key with the token. Add it to `.env.local` to skip that, or to run the tests of a bot that reads it.
+
+### `DISCORD_PUBLIC_KEY is not set. Unless the App gets its Credentials elsewhere, add this line to .env.local`
+
+The same for a Worker, which `vite dev` cannot give a variable: paste the line. Ignore it if your App has its own `credentials` loader, or `vars` in `wrangler.jsonc` sets the key.
+
+### `The Worker reads .dev.vars and, because that file exists, not .env.local`
+
+Wrangler reads one or the other. Move the variables to `.env.local` and delete `.dev.vars`.
+
+### `DISCORD_PUBLIC_KEY is set only in the environment, which the Worker does not see in vite dev`
+
+Put it in `.env.local`.
 
 ### `Discord could not verify <url>; retrying once in 65s`
 
 If the retry fails too: `repoint failed: ... The endpoint must answer Discord's signed PING`.
 
 The key matches, but Discord could not reach the App or its PING got no valid answer. Check that requests through the tunnel reach this server: open the URL in a browser. `Not Found: outside this machine, vite dev answers only Discord's endpoints.` means the tunnel reaches `vite dev`; a Cloudflare error page or no answer means it doesn't. Then check that nothing in front of the App changes the request.
-
-### `repoint failed: reading the token's application: ...`
-
-`DISCORD_TOKEN` was rejected (usually `401: Unauthorized`): reset the bot token in the Developer Portal and update `.env.local`.
 
 ### `.env sets DISCORD_TOKEN, and Vite loads .env in every mode`
 
@@ -150,6 +178,10 @@ A warning from `composure sync`, which reads those from your Vite config; the me
 ### `dev.application (..) is not the token's application (..); not syncing its Commands.`
 
 `DISCORD_TOKEN` in `.env.local` belongs to another application than `dev.application`, often production. Use the Dev Application's token, then restart `vite dev`.
+
+### `The bot is not in server <id>, or may not add Commands there (Discord: Missing Access)`
+
+From dev Sync and `composure sync`. Open the link in the message to add the bot, with its Commands, to that server. If the id is wrong, fix `dev.guild` or the scope's `COMPOSURE_SCOPE_<NAME>`.
 
 ### `dev Sync needs DISCORD_TOKEN (in .env.local).`, `dev Sync failed: ...`
 

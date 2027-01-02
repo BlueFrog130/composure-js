@@ -1,14 +1,13 @@
 // The `composure` command: commander parses, @clack/prompts shows (through Ui, so tests can record it).
-import { existsSync, readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
-import { parseEnv } from "node:util";
+import { resolve } from "node:path";
 import { Command, CommanderError, InvalidArgumentError, Option } from "commander";
-import { readAppConfig } from "@composurejs/vite";
 import type { Transport } from "composurejs";
-import { loadEnv } from "vite";
 import pkg from "../package.json" with { type: "json" };
-import { entryFrom, loadApp } from "./load.ts";
-import { apply, configFromEnv, counts, formatPlan, hasChanges, isGuildId, plan, SCOPE_VAR_PREFIX, summary, SyncError } from "composurejs/sync";
+import { doctor, type DoctorOptions } from "./doctor.ts";
+import { endpoint, type EndpointOptions, endpointUrl } from "./endpoint.ts";
+import { loadApp } from "./load.ts";
+import { ENV_HELP, readEnv, readSource } from "./project.ts";
+import { apply, configFromEnv, counts, formatPlan, hasChanges, isGuildId, plan, summary, SyncError } from "composurejs/sync";
 import type { Ui } from "./ui.ts";
 
 export interface Io {
@@ -33,18 +32,7 @@ export interface SyncOptions {
   yes?: boolean;
 }
 
-const ENV_HELP = `
-Environment (the process env wins over the root's env files, which Vite loads for --mode):
-  DISCORD_TOKEN                   the bot token
-  DISCORD_APPLICATION_ID          the application id (default: read from the token)
-  ${SCOPE_VAR_PREFIX}<NAME>        guild ids for Commands with scope "<name>", comma-separated
-
-Env files:
-  .env.local                      the Dev Application's secrets (sync it with --mode development)
-  .env.production.local           production's; read in production mode only (the default),
-                                  where it wins over .env.local
-
-Exit status: 0 synced or up to date, 1 failed or cancelled, 2 out of date (--check).`;
+const STATUS_HELP = "\n\nExit status: 0 synced or up to date, 1 failed or cancelled, 2 out of date (--check).";
 
 function guildId(value: string): string {
   if (!isGuildId(value)) throw new InvalidArgumentError("not a guild id");
@@ -70,9 +58,33 @@ export async function main(argv: string[], io: Io): Promise<number> {
     .addOption(new Option("--dry-run", "only show the plan").conflicts(["check", "yes"]))
     .addOption(new Option("--check", "only show the plan; exit 2 when Discord is out of date (for CI)").conflicts("yes"))
     .option("-y, --yes", "apply without asking (required when not in a terminal)")
-    .addHelpText("after", ENV_HELP)
+    .addHelpText("after", ENV_HELP + STATUS_HELP)
     .action(async (options: SyncOptions) => {
       status = await sync(options, io);
+    });
+
+  program
+    .command("doctor")
+    .description("Check what the bot needs to answer: the env files, the public key and token, the servers, the endpoint, and that the App loads. Changes nothing.")
+    .option("--app <file>", "module exporting the App (default: as for sync)")
+    .option("--root <dir>", "project root", ".")
+    .option("--mode <mode>", "whose setup to check: production's, or the Dev Application's with development", "production")
+    .option("--guild <id>", "check this server only", guildId)
+    .addHelpText("after", `${ENV_HELP}\n\nExit status: 0 no problems (warnings aside), 1 problems found.`)
+    .action(async (options: DoctorOptions) => {
+      status = await doctor(options, io);
+    });
+
+  program
+    .command("endpoint")
+    .description("Set the application's Interactions Endpoint URL, where Discord sends Interactions, after confirming. The bot must already answer there: Discord checks.")
+    .argument("<url>", "the deployed bot's URL; /interactions is added to a bare host", endpointUrl)
+    .option("--root <dir>", "project root", ".")
+    .option("--mode <mode>", "which .env files to load, as Vite does", "production")
+    .option("-y, --yes", "set it without asking (required when not in a terminal)")
+    .addHelpText("after", `${ENV_HELP}\n\nExit status: 0 set, or already so, 1 failed or cancelled.`)
+    .action(async (url: string, options: EndpointOptions) => {
+      status = await endpoint(url, options, io);
     });
 
   try {
@@ -90,13 +102,9 @@ export async function sync(options: SyncOptions, io: Io): Promise<number> {
   ui.intro("composure sync");
   try {
     const root = resolve(options.root);
-    const config = configFromEnv(io.readEnvFiles === false ? io.env : projectEnv(root, options.mode, io.env, ui));
+    const config = configFromEnv(readEnv(root, options.mode, io));
     if (options.guild) config.guild = options.guild;
-    // As `vite build` would, unless development is asked for: import.meta.env.DEV decides what some Apps list.
-    process.env.NODE_ENV ??= options.mode === "development" ? "development" : "production";
-    const source = await readAppConfig(root, options.mode);
-    if (source.error) ui.warn(`The Vite config could not be loaded, so its resolve, define and composure({ app }) are not used: ${source.error.message}`);
-    const entry = options.app ?? entryFrom(root, source.appFile);
+    const { source, entry } = await readSource({ root, mode: options.mode, app: options.app }, ui);
     const rest = io.transport ? { transport: io.transport } : {};
 
     const definitions = await ui.step(
@@ -144,24 +152,4 @@ export async function sync(options: SyncOptions, io: Io): Promise<number> {
     ui.fail(error instanceof SyncError ? error.message : `Sync failed: ${(error as Error).stack ?? String(error)}`);
     return 1;
   }
-}
-
-/**
- * The process env over the root's .env files for the mode, as Vite loads them (ADR 0031). Outside
- * development mode, warns when DISCORD_TOKEN is the Dev Application's, from `.env.local`.
- */
-function projectEnv(root: string, mode: string, env: Record<string, string | undefined>, ui: Ui): Record<string, string | undefined> {
-  const merged = { ...loadEnv(mode, root, ""), ...env };
-  const modeFile = `.env.${mode}.local`;
-  const fromLocal = merged.DISCORD_TOKEN && !env.DISCORD_TOKEN && !envFile(root, modeFile).DISCORD_TOKEN && merged.DISCORD_TOKEN === envFile(root, ".env.local").DISCORD_TOKEN;
-  if (mode !== "development" && fromLocal) {
-    ui.warn(`DISCORD_TOKEN comes from .env.local, the Dev Application's: set ${mode}'s in ${modeFile} or the environment, or pass --mode development.`);
-  }
-  return merged;
-}
-
-/** One env file's variables; none when it is missing. */
-function envFile(root: string, name: string): Record<string, string | undefined> {
-  const file = join(root, name);
-  return existsSync(file) ? parseEnv(readFileSync(file, "utf8")) : {};
 }

@@ -1,5 +1,6 @@
 // `server()`: builds the Default Server, or your own entry, for Node and Bun (ADR 0024, 0025), and
 // serves the App in `vite dev` (ADR 0031). The App module is `composure()`'s.
+import { existsSync } from "node:fs";
 import { createTracker } from "composurejs";
 import { isRunnableDevEnvironment, type Plugin, type UserConfig, type ViteDevServer } from "vite";
 import { PLUGIN_NAME } from "./app-module.ts";
@@ -29,8 +30,10 @@ const RESOLVED_SERVER_ENTRY = `\0${SERVER_ENTRY}`;
  * external), that runs on Node and Bun: `plugins: [composure(), server()]`.
  */
 export function server(options: ServerOptions = {}): Plugin {
-  let appFile: () => string;
+  let api: ComposureApi;
   let root = "";
+  let building = false;
+  const appFile = () => api.appFile();
   return {
     name: "composurejs:server",
 
@@ -58,13 +61,29 @@ export function server(options: ServerOptions = {}): Plugin {
 
     configResolved(config) {
       root = config.root;
-      const api = config.plugins.find((p) => p.name === PLUGIN_NAME)?.api as ComposureApi | undefined;
-      if (!api) throw new Error("server() serves the App composure() finds: plugins: [composure(), server()]");
-      appFile = api.appFile;
+      building = config.command === "build";
+      const found = config.plugins.find((p) => p.name === PLUGIN_NAME)?.api as ComposureApi | undefined;
+      if (!found) throw new Error("server() serves the App composure() finds: plugins: [composure(), server()]");
+      api = found;
     },
 
     configureServer(devServer) {
-      serveInDev(devServer, appFile());
+      serveInDev(devServer, appFile(), api.devVars);
+    },
+
+    // An entry of your own gets its App its own way, so only the Default Server's is checked: it
+    // would build, and fail when it starts.
+    buildStart() {
+      if (!building || options.entry !== undefined || existsSync(appFile())) return;
+      this.error(`${relativePath(appFile(), root)} does not exist. Export the App from it, or name the module that does: composure({ app: "src/bot.ts" })`);
+    },
+
+    moduleParsed({ id, exports }) {
+      if (!building || options.entry !== undefined || id !== appFile()) return;
+      // `export *` may bring it: its names are not known yet.
+      if (!exports.some((name) => name === "app" || name === "default" || name.startsWith("*"))) {
+        this.error(`${relativePath(id, root)} must export the App as \`app\` or as its default export${exports.length > 0 ? `; it exports ${exports.join(", ")}` : ""}`);
+      }
     },
 
     resolveId(id) {
@@ -84,8 +103,8 @@ export function server(options: ServerOptions = {}): Plugin {
   };
 }
 
-/** `vite dev`: answers requests with the App in `appFile`, reloaded through Vite; its env is Vite's env files for the mode under the process environment. */
-function serveInDev(server: ViteDevServer, appFile: string): void {
+/** `vite dev`: answers requests with the App in `appFile`, reloaded through Vite; its env is Vite's env files for the mode, under the process environment, under `devVars`. */
+function serveInDev(server: ViteDevServer, appFile: string, devVars: Record<string, string>): void {
   const env = viteEnv(server.config);
   const platform = createTracker();
   server.middlewares.use((req, res, next) => {
@@ -96,7 +115,7 @@ function serveInDev(server: ViteDevServer, appFile: string): void {
       if (!isRunnableDevEnvironment(ssr)) throw new Error("The ssr environment is not runnable in this process");
       const app = appOf(await ssr.runner.import(appFile), appFile);
       const request = await toRequest(req);
-      await send(res, request ? await app.fetch(request, env, platform) : new Response("Payload Too Large", { status: 413 }));
+      await send(res, request ? await app.fetch(request, { ...env, ...devVars }, platform) : new Response("Payload Too Large", { status: 413 }));
     })().catch((error: unknown) => {
       server.ssrFixStacktrace(error as Error);
       server.config.logger.error(`${TAG} ${(error as Error).stack ?? String(error)}`);

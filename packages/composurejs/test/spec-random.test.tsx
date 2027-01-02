@@ -217,7 +217,75 @@ test("what render accepts, the spec accepts", async () => {
 /** `nsfw` is documented but not in the spec, which also has the permission digits Discord takes as a number. */
 function asSpecified(definition: Record<string, unknown>): Record<string, unknown> {
   const { default_member_permissions: permissions } = definition;
-  const out = { ...definition, ...(typeof permissions === "string" && /^\d+$/.test(permissions) && { default_member_permissions: Number(permissions) }) };
+  const out: Record<string, unknown> = { ...definition };
+  if (typeof permissions === "string" && /^\d+$/.test(permissions)) out.default_member_permissions = Number(permissions);
   delete out.nsfw;
   return out;
 }
+
+test("what the definers accept, the spec accepts", () => {
+  const { int, some, pick, list, maybe } = random(7);
+  const name = () => pick(["a", "b-c", "d_e", "é", "名前", "it's", "x".repeat(28), "n1"]);
+  const text = () => pick(["d", "d".repeat(100), "😀".repeat(50), ""]);
+  const choices = (value: (i: number) => string | number) => list(0, 26, (i) => ({ name: some(0.99) ? `n${i}` : "n0", value: value(i) }));
+  const anyOption = (): AnyOption => {
+    let made: AnyOption;
+    const description = some(0.95) ? "d" : text();
+    switch (int(0, 5)) {
+      case 0:
+        made = option.string(description, maybe({ minLength: pick([-1, 0, 2.5, 10, 6001]), maxLength: pick([0, 5, 6000, 6001]) }, 0.2));
+        if (some(0.3)) made = made.choices(choices((i) => (some(0.99) ? `v${i}` : pick(["", "v".repeat(101), 1]))) as never);
+        break;
+      case 1:
+        made = option.integer(description, maybe({ min: pick([0, 1.5, -(2 ** 53), -(2 ** 60)]), max: pick([10, 2 ** 53, 2 ** 60]) }, 0.2));
+        if (some(0.3)) made = made.choices(choices((i) => (some(0.99) ? i : pick([1.5, 2 ** 60, "1"]))) as never);
+        break;
+      case 2:
+        made = option.number(description, maybe({ min: pick([1.5, Number.NaN]), max: pick([2.5, Number.POSITIVE_INFINITY]) }, 0.2));
+        if (some(0.3)) made = made.choices(choices((i) => (some(0.99) ? i + 0.5 : pick([Number.NaN, "1"]))) as never);
+        break;
+      case 3:
+        made = option.channel(description, maybe({ types: pick([[0], [5, 0], [0, 0], []]) }));
+        break;
+      default:
+        made = pick([option.boolean, option.user, option.role, option.mentionable, option.attachment])(description);
+    }
+    if ([3, 4, 10].includes(made.spec.type) && !made.spec.choices && some(0.3)) made = made.autocomplete(() => []);
+    return some(0.5) ? made.optional() : made;
+  };
+  const options = () => Object.fromEntries(list(0, pick([2, 5, 26]), (i) => [`${name()}${i}`, anyOption()]));
+  const handler = () => "x";
+  const topLevel = () =>
+    maybe(
+      {
+        contexts: pick([["guild"], ["guild", "botDm"], ["guild", "guild"], []] as const),
+        integrationTypes: pick([["guildInstall"], ["userInstall", "userInstall"], []] as const),
+        defaultMemberPermissions: pick([null, "0", 8n, -1n, "admin"]),
+        nsfw: true,
+      },
+      0.2,
+    );
+  const definition = () => {
+    const sub = (key: string) => command({ name: key, description: "d", options: options(), handler });
+    if (some(0.3)) return group({ name: name(), description: text(), ...topLevel(), subcommands: [sub("s1"), group({ name: "g", description: "g", subcommands: [sub("s2")] })] });
+    if (some(0.2)) return userCommand({ name: pick(["High five", "a", "", "x".repeat(33)]), handler, ...topLevel() });
+    return command({ name: name(), description: text(), options: options(), handler, ...topLevel() });
+  };
+
+  const bodies = [requestBody("/applications/{application_id}/commands", "put"), requestBody("/applications/{application_id}/guilds/{guild_id}/commands", "put")];
+  const sync = { token: "", applicationId: "", scopes: {} };
+  const result = tally();
+  for (let i = 0; i < 4000; i++) {
+    let sent: unknown;
+    try {
+      sent = targets(new App().command(definition()).definitions(), sync)[0]!.commands;
+    } catch (error) {
+      if (!(error instanceof AppConfigError || error instanceof SyncError)) throw error;
+      continue;
+    }
+    sent = (JSON.parse(JSON.stringify(sent)) as Record<string, unknown>[]).map(asSpecified);
+    for (const body of bodies) result.add(violations(body, sent), sent);
+  }
+  expect([...result.kinds]).toEqual([]);
+  expect(result.accepted).toBeGreaterThan(1000);
+});
