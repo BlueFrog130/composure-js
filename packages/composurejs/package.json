@@ -48,7 +48,7 @@
       "default": "./dist/jsx-dev-runtime.js"
     },
     "./placement": {
-      "@composurejs/source": "./src/placement.ts",
+      "@composurejs/source": "./src/placement/index.ts",
       "types": "./dist/placement.d.ts",
       "default": "./dist/placement.js"
     },

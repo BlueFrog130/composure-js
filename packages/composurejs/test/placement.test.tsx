@@ -31,7 +31,7 @@ import {
   type JSX,
 } from "composurejs";
 import * as components from "../src/components.ts";
-import { accessoryError, PLACEMENT, placementError, TAGS, TEXT } from "../src/placement.ts";
+import { accessoryError, PLACEMENT, placementError, TAGS, TEXT } from "../src/placement/rules.ts";
 
 type View = JSX.Element | string;
 
