@@ -77,6 +77,8 @@ const KEY = /^[A-Za-z][\w-]{0,39}$/;
 /**
  * A Form: `<Modal title=".." form={feedback} onSubmit={(c, v) => ..}>` renders a `<Label>` per Field
  * and types `v` from them. Up to 5 Fields (with any `<Text>` children of the modal).
+ * Defined at module scope, it also checks what is submitted, so `v` holds only what the Fields allow,
+ * even when a deploy changed them while the modal was open.
  */
 export function form<const F extends Fields>(fields: F): Form<FormValues<F>, FormPrefill<F>> {
   const specs: Record<string, FieldSpec> = {};

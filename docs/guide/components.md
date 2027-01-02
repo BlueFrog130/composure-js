@@ -102,7 +102,7 @@ export const Feedback = () => (
 )
 ```
 
-The other inputs are `<CheckboxGroup>`, `<FileUpload>` and the selects.
+The other inputs are `<CheckboxGroup>`, `<FileUpload>` and the selects. A `<RadioGroup>` has 2-10 options. An input is required unless it says `required={false}` or takes `minValues={0}`.
 
 ## Limits
 
@@ -111,8 +111,11 @@ When a message breaks one of Discord's rules, the user sees "This interaction fa
 - `<Container> cannot go inside <Container>`
 - `text cannot go inside <Row>`
 - `A <Row> holds 1-5 <Button>s, this one has 6`
-- `custom_id "x" is used twice in one message (<Button> and <Button>)`
+- `custom_id "x" is used twice in one message (<Button> and <Button>). In a loop, each handler must read something that differs, such as item.id`
 - `<Button> label is 81 characters; the limit is 80`
+- `<Button> url must be a full URL`
+- `<Button> has no action: give it onClick, url, skuId or customId`
+- `<Text> cannot hold this object (id, username) as a child; render text or a tag`
 - `A message can hold at most 40 components`, and `at most 4000 characters of text`
 - `Upload name "my file.txt" in <File> may only use letters, digits, "_", "-" and "."`
 
