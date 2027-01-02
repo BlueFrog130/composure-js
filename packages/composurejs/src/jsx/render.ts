@@ -7,7 +7,7 @@ import { prefixOf, withRoute } from "../codec.ts";
 import { localRef, uncompiledHandler } from "../handlers.ts";
 import { RenderError } from "../errors.ts";
 import type { Choices } from "../options.ts";
-import { ACCESSORY, INPUTS, SELECTS } from "../placement.ts";
+import { ACCESSORY, INPUTS, SELECTS } from "../tags.ts";
 import { createNode, type Child, type ElementNode, isNode } from "./node.ts";
 
 /** Discord's limits, checked before it sees a message. */
@@ -285,28 +285,23 @@ async function renderChildren(children: readonly Flat[], walk: Walk, one: (node:
   return out;
 }
 
-function renderBlocks(children: readonly Flat[], parent: "Container" | undefined, walk: Walk): Promise<Json[]> {
-  return renderChildren(children, walk, (child) => {
-    switch (child.tag) {
-      case "Text":
-        return renderText(child, walk);
-      case "Container":
-        if (parent === "Container") break;
-        return renderContainer(child, walk);
-      case "Section":
-        return renderSection(child, walk);
-      case "Row":
-        return renderRow(child, walk);
-      case "Gallery":
-        return renderGallery(child, walk);
-      case "Separator":
-        return renderSeparator(child, walk);
-      case "File":
-        return renderFile(child, walk);
-    }
-    throw misplaced(child, parent);
+/** What goes at the top of a message and, but for itself, in a `<Container>`. */
+const BLOCKS: Record<string, (node: ElementNode, walk: Walk) => Json | Promise<Json>> = {
+  Text: renderText,
+  Container: renderContainer,
+  Section: renderSection,
+  Row: renderRow,
+  Gallery: renderGallery,
+  Separator: renderSeparator,
+  File: renderFile,
+};
+
+const renderBlocks = (children: readonly Flat[], parent: "Container" | undefined, walk: Walk): Promise<Json[]> =>
+  renderChildren(children, walk, (child) => {
+    const block = BLOCKS[child.tag];
+    if (!block || child.tag === parent) throw misplaced(child, parent);
+    return block(child, walk);
   });
-}
 
 /** The tags inside a tag that takes only `tags`; the blanks JSX leaves between them are dropped. */
 async function tagsOf(node: ElementNode, tags: readonly string[]): Promise<ElementNode[]> {
