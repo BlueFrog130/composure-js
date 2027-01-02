@@ -1,5 +1,5 @@
 // What the user sees when something fails: the App's Error Renderer, or the default message.
-import type { Built } from "./app.ts";
+import type { Built } from "./app-tree.ts";
 import type { Context } from "./context.ts";
 import { InvalidOptionsError, UnknownCommandError, UserError } from "./errors.ts";
 import { LIMITS } from "./jsx/render.ts";

@@ -7,7 +7,8 @@ import type {
   APIInteractionDataResolved,
   APIMessage,
 } from "discord-api-types/v10";
-import type { Built, CustomIdHandler, RouteEntry } from "./app.ts";
+import type { CustomIdHandler } from "./app.ts";
+import type { Built, RouteEntry } from "./app-tree.ts";
 import { FAIL, ROUTE_KEY_LENGTH, splitRoute } from "./codec.ts";
 import type { AnyCommand, AutoDeferSetting, Command } from "./command.ts";
 import type { Context } from "./context.ts";
