@@ -5,6 +5,19 @@ description: "Build a Discord bot with Vite for Cloudflare Workers, Node or Bun,
 
 # Deploying
 
+## The first deploy
+
+The `README.md` of a bot made with `create composurejs` has these steps with its own commands. In short:
+
+1. Create a production application in the [Developer Portal](https://discord.com/developers/applications), apart from your Dev Application, and put its public key and bot token in `.env.production.local`.
+2. Give the platform the same two secrets. Workers: `wrangler login`, then `wrangler secret bulk .env.production.local`. Node and Bun: your host's environment settings, or the file itself, which `start` reads.
+3. [Build](#build) and deploy. The bot must answer at a public https URL.
+4. Tell Discord that URL: [`composure endpoint https://<host>/interactions`](#the-endpoint).
+5. Add the bot to a server: open `https://discord.com/oauth2/authorize?client_id=<Application ID>&scope=bot+applications.commands`.
+6. Publish the Commands: [`composure sync`](#sync).
+
+If the bot doesn't answer, [`composure doctor`](#composure-doctor) finds what is missing.
+
 ## Build
 
 `vite build`. `composure()` compiles Inline Handlers; the plugin next to it decides the output:
@@ -53,7 +66,17 @@ Editing a handler breaks nothing and only makes the file stale, which CI warns a
 
 `vite dev` warns as you edit. `composure({ handlerLock: false })` turns it off.
 
-Set the production secrets on the platform (`wrangler secret put DISCORD_PUBLIC_KEY`, ...) and the application's Interactions Endpoint URL in the Developer Portal.
+With `server()`, the build fails when the App's module is missing or does not export the App as `app` or default. `composure()` with no plugin next to it fails too, naming the two to choose from.
+
+## The endpoint
+
+```sh
+pnpm exec composure endpoint https://my-bot.example.workers.dev/interactions
+```
+
+sets the application's Interactions Endpoint URL, where Discord sends Interactions. It uses `DISCORD_TOKEN`, as [Sync](#sync) does, shows the application's name with the old and the new URL, and asks before it changes anything. Without a terminal it needs `--yes`. A bare host gets `/interactions`.
+
+Discord sends the new URL a signed PING before it accepts it, so the bot must be deployed with its public key. When Discord refuses, the message shows the key the bot must have. You can set the same URL by hand in the Developer Portal (General Information → Interactions Endpoint URL).
 
 ## Sync
 
@@ -77,3 +100,20 @@ The plan may carry notes, which change nothing by themselves (`--check` still ex
 ### Scopes
 
 Commands with `scope: "dev"` go to the guilds listed in `COMPOSURE_SCOPE_DEV=<id>,<id>` instead of globally. Every listed guild is synced, so removing a guild's last Command clears it; guilds no scope lists are never touched. `--guild <id>` sends every Command except the [Entry Point](./commands#activities) to one guild, to try a build out.
+
+## `composure doctor`
+
+```sh
+pnpm exec composure doctor                      # production
+pnpm exec composure doctor --mode development   # the Dev Application
+```
+
+checks what the bot needs to answer, and changes nothing:
+
+- **Env files**: secrets in a file the wrong tool reads, such as a token in `.env`, or a `.dev.vars` that hides `.env.local` from the Worker.
+- **Credentials**: the token works, and `DISCORD_PUBLIC_KEY` is the key of the token's application. In development, that is `dev.application`.
+- **Servers**: Commands can be synced to each server a [scope](#scopes) lists, or `--guild <id>`, and in development to `dev.guild`. If the bot isn't in one, you get the link that adds it.
+- **Endpoint**: the application has an Interactions Endpoint URL, and it isn't one a stopped `vite dev` left.
+- **App**: it loads, as Sync loads it.
+
+Each problem comes with its fix. The exit status is 1 when there is one, and 0 when there are only warnings. Secrets are never printed. A deployed Worker's own secrets can't be read back, so on Workers the key is checked only if it is in `.env.production.local` or the environment.

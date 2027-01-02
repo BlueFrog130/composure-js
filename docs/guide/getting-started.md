@@ -19,7 +19,7 @@ It asks where the bot will run: Cloudflare Workers, Node or Bun. The bot is the 
 
 ## Connect it to Discord
 
-1. In the [Developer Portal](https://discord.com/developers/applications), create an application and add its bot to a test server. This is your Dev Application. Use a separate application for the bot you deploy.
+1. In the [Developer Portal](https://discord.com/developers/applications), create an application. This is your Dev Application. Use a separate application for the bot you deploy. Add its bot to a test server by opening `https://discord.com/oauth2/authorize?client_id=<Application ID>&scope=bot+applications.commands`.
 2. `pnpm create composurejs` asks for the Dev Application's id (General Information → Application ID) and the test server's id (Developer Mode → right-click the server → Copy Server ID), and writes them into `vite.config.ts`. If you skipped them, fill them in there:
 
 ```ts twoslash
@@ -42,9 +42,11 @@ composure({
 
 4. Run `pnpm dev`, then type `/counter` in Discord and press the button.
 
+If nothing answers, `pnpm exec composure doctor --mode development` checks the env file, the key, the token, the server and the App, and says what to fix.
+
 `pnpm dev` opens a tunnel to your machine, tells Discord to send the Dev Application's Interactions there, and updates the Commands in your test server each time you save. [Local development](./local-dev) covers each step.
 
-Production's secrets go in `.env.production.local`, which `pnpm dev` never reads ([Deploying](./deploying#sync)).
+Production's secrets go in `.env.production.local`, which `pnpm dev` never reads. The bot's `README.md` lists every step of the first deploy for its platform ([Deploying](./deploying)).
 
 ## Your first command
 

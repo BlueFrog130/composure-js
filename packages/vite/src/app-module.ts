@@ -34,6 +34,8 @@ export function sourceConfig({ root, mode, resolve: from = {}, define }: SourceC
 export interface AppConfig extends SourceConfig {
   /** The App module, absolute, as `composure()` finds it in the build. */
   appFile: string;
+  /** `composure({ dev })`, as given. */
+  dev?: ComposureApi["dev"];
   /** Why the Vite config could not be loaded; the rest is then the defaults. */
   error?: Error;
 }
@@ -48,22 +50,23 @@ export async function readAppConfig(root: string, mode: string): Promise<AppConf
     // "build": Sync publishes what a deploy ships. Silent, because Vite would log the error itself.
     const config = (await loadConfigFromFile({ command: "build", mode }, undefined, root, "silent"))?.config ?? {};
     const projectRoot = resolve(root, config.root ?? "");
-    const app = (await findPlugin(config.plugins))?.app;
-    return { ...sourceConfig({ ...config, root: projectRoot, mode }), appFile: findApp(projectRoot, app) };
+    const api = await findPlugin(config.plugins);
+    return { ...sourceConfig({ ...config, root: projectRoot, mode }), appFile: findApp(projectRoot, api?.app), dev: api?.dev };
   } catch (error) {
     return { root, mode, appFile: findApp(root), error: error instanceof Error ? error : new Error(String(error)) };
   }
 }
 
-/** composure()'s `api` among a config's plugins, which nest in arrays and promises. */
+/** composure()'s `api` among a config's plugins. */
 async function findPlugin(option: PluginOption | undefined): Promise<ComposureApi | undefined> {
+  return ((await flatPlugins(option)).find((plugin) => plugin.name === PLUGIN_NAME) as Plugin<ComposureApi> | undefined)?.api;
+}
+
+/** A config's plugins, which nest in arrays and promises. */
+export async function flatPlugins(option: PluginOption | undefined): Promise<Plugin[]> {
   const plugin = await option;
-  if (!Array.isArray(plugin)) return plugin && plugin.name === PLUGIN_NAME ? (plugin as Plugin<ComposureApi>).api : undefined;
-  for (const nested of plugin) {
-    const found = await findPlugin(nested);
-    if (found) return found;
-  }
-  return undefined;
+  if (!plugin) return [];
+  return Array.isArray(plugin) ? (await Promise.all(plugin.map(flatPlugins))).flat() : [plugin as Plugin];
 }
 
 /** Imports the App's module in this process, compiled by `plugin`: a fresh `composure()`. */

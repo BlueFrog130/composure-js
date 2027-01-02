@@ -30,9 +30,10 @@ Then put that application's secrets in `.env.local` and run `vite dev` (`pnpm de
 ## What `vite dev` does
 
 1. **Serves the bot.** With `server()`, Vite answers requests with your App (`src/app.tsx`, exported as `app`), loaded through Vite: an edit takes effect on the next Interaction, without a restart. For Workers, `@cloudflare/vite-plugin` runs the Worker on workerd.
-2. **Opens a [Tunnel](#tunnels)**, a public HTTPS URL that forwards to Vite. By default a cloudflared quick tunnel, which needs no account.
-3. **Points your Dev Application at it.** It waits until the App answers through the tunnel (an unsigned POST to `<tunnel>/interactions` gets a 401), then sets the application's Interactions Endpoint URL to that address. Discord sends a signed PING to a new URL before it accepts it, so the App must already be answering.
-4. **Syncs Commands to your test server**, on start and after every save. Guild Commands update instantly, and nothing is sent when the Commands haven't changed. This doesn't wait for the tunnel.
+2. **Checks the credentials**: `DISCORD_TOKEN` must work, and `DISCORD_PUBLIC_KEY` must be the public key of the token's application. If it isn't, no tunnel is opened, and the message names both places. If the key is missing, `server()` serves the App with the one Discord gives for the token, and for a Worker, which reads its own variables, the line to add to `.env.local` is printed. Your env files are never written. This step needs `dev.application`, and is skipped when the token is another application's.
+3. **Opens a [Tunnel](#tunnels)**, a public HTTPS URL that forwards to Vite. By default a cloudflared quick tunnel, which needs no account.
+4. **Points your Dev Application at it.** It waits until the App answers through the tunnel (an unsigned POST to `<tunnel>/interactions` gets a 401), then sets the application's Interactions Endpoint URL to that address. Discord sends a signed PING to a new URL before it accepts it, so the App must already be answering.
+5. **Syncs Commands to your test server**, on start and after every save. Guild Commands update instantly, and nothing is sent when the Commands haven't changed. This doesn't wait for the tunnel.
 
 Each stage logs one line as it finishes:
 
@@ -169,13 +170,15 @@ The environment holds only secrets, in two files next to `vite.config.ts`, both 
 
 | Variable | |
 |---|---|
-| `DISCORD_PUBLIC_KEY` | General Information → Public Key. The App verifies Interactions with it. |
+| `DISCORD_PUBLIC_KEY` | General Information → Public Key. The App verifies Interactions with it. On Node and Bun, `vite dev` can [find it with the token](#what-vite-dev-does). |
 | `DISCORD_TOKEN` | Bot → Token. For `c.bot`, repointing the endpoint and dev Sync. |
 | `CLOUDFLARE_TUNNEL_TOKEN` | Optional: a named tunnel's token, instead of `cloudflared tunnel login`. |
 
 For the plugin and the CLI, variables already set in the process environment win over both files. Production's secrets never sit in a file `vite dev` loads, so a dev server can't act on production. For a deployed Worker, set them with `wrangler secret put` instead ([Deploying](./deploying)).
 
 Vite also reads `.env` and `.env.[mode]`, but don't put secrets there: `.env` is loaded in every mode, and `@cloudflare/vite-plugin` picks `.env.<name>` files by Cloudflare environment rather than Vite mode, so `.env.local` is the one per-developer file the Worker sees in `vite dev`. `vite dev` warns when `.env` sets `DISCORD_TOKEN`.
+
+The Worker in `vite dev` doesn't see your shell's variables, and when a `.dev.vars` file exists it reads that and ignores `.env.local`. `vite dev` warns about both. `composure doctor --mode development` [checks the whole setup](./deploying#composure-doctor).
 
 ## Tests
 

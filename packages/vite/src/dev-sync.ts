@@ -1,10 +1,10 @@
 // dev Sync (ADR 0031, unchanged from 0017): in `vite dev`, the App's Commands are synced to the
 // dev guild on start and after each source change. Independent of the Tunnel.
 import type { Transport } from "composurejs";
-import { BotClient, getCurrentApplication } from "composurejs/rest";
 import { apply, isGuildId, plan, summary } from "composurejs/sync";
 import type { Plugin, ViteDevServer } from "vite";
 import { importAppModule } from "./app-module.ts";
+import type { Application } from "./dev-application.ts";
 import type { DevLog } from "./dev-log.ts";
 import { appOf } from "./server.ts";
 
@@ -15,6 +15,8 @@ export interface DevSyncOptions extends DevLog {
   application: string | undefined;
   /** `DISCORD_TOKEN`: its application is the one synced. */
   token: string | undefined;
+  /** Reads the token's application. */
+  readApplication: (() => Promise<Application>) | undefined;
   /** Tests only: REST requests to Discord. */
   transport?: Transport | undefined;
   /** The module exporting the App. */
@@ -33,20 +35,18 @@ const DEBOUNCE = 300;
  * Repoint, it never touches an application other than `dev.application`.
  */
 export function startDevSync(server: ViteDevServer, options: DevSyncOptions): void {
-  const { guild, application, token, appFile, plugin, info, warn } = options;
+  const { guild, application, token, readApplication, appFile, plugin, info, warn } = options;
   if (!isGuildId(guild)) return warn(`dev.guild "${guild}" is not a server id; no dev Sync.`);
   const rest = options.transport ? { transport: options.transport } : {};
-  let applicationId: string | undefined;
   let refused = false;
   let last = "";
   let running: Promise<void> = Promise.resolve();
   const syncNow = () =>
     (running = running.then(async () => {
       if (refused) return;
-      if (!token) return warn("dev Sync needs DISCORD_TOKEN (in .env.local).");
+      if (!token || !readApplication) return warn("dev Sync needs DISCORD_TOKEN (in .env.local).");
       try {
-        // The token's application: runs are serialized, so this is fetched once.
-        applicationId ??= (await getCurrentApplication(new BotClient(token, rest))).id;
+        const { id: applicationId } = await readApplication();
         if (application && applicationId !== application) {
           // A production token in .env.local: said once, not after every change.
           refused = true;

@@ -4,10 +4,11 @@
 import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { isIPv6, type LookupFunction } from "node:net";
-import { DiscordApiError, RateLimitedError, type Transport } from "composurejs";
-import { BotClient, editCurrentApplication, getCurrentApplication } from "composurejs/rest";
+import { DiscordApiError, type Transport } from "composurejs";
+import { BotClient, editCurrentApplication } from "composurejs/rest";
+import type { Application } from "./dev-application.ts";
 import type { DevLog } from "./dev-log.ts";
-import { elapsed, sleep as wait, StageError, withinLimit } from "./stage.ts";
+import { elapsed, patiently, sleep as wait, StageError, withinLimit } from "./stage.ts";
 import type { Tunnel } from "./tunnel.ts";
 
 /** The application fields pointed at the tunnel, each to this path under its URL. */
@@ -27,8 +28,8 @@ export interface RepointOptions extends DevLog {
   application: string | undefined;
   /** `DISCORD_TOKEN`. */
   token: string | undefined;
-  /** `DISCORD_PUBLIC_KEY`. */
-  publicKey: string | undefined;
+  /** The token's application; its key was checked against the App's before the Tunnel opened. */
+  me: Application | undefined;
   transport?: Transport | undefined;
   /** When the Dev Loop started: log lines carry the time since. */
   since?: number;
@@ -48,29 +49,12 @@ export async function repoint(options: RepointOptions): Promise<void> {
   const fields = Object.fromEntries(Object.entries(ENDPOINT_FIELDS).map(([field, path]) => [field, `${base}${path}`]));
   const endpoint = fields.interactions_endpoint_url!;
   const byHand = `Set the Interactions Endpoint URL by hand: ${endpoint}`;
-  if (!options.token) return warn(`DISCORD_TOKEN is not set, so no application is repointed. ${byHand}`);
-  if (!options.application) return warn(`dev.application is not set, so no application is repointed. ${byHand}`);
-
-  // Every 429 comes back here, to be waited out in full.
-  const client = new BotClient(options.token, { maxRateLimitWait: 0, ...(options.transport && { transport: options.transport }) });
-  const patiently = async <T>(call: () => Promise<T>): Promise<T> => {
-    for (;;) {
-      try {
-        return await call();
-      } catch (error) {
-        if (!(error instanceof RateLimitedError)) throw error;
-        info(`rate limited; retrying in ${error.retryAfter}s`);
-        await sleep(error.retryAfter * 1000);
-      }
-    }
-  };
-
-  const me = await patiently(() => getCurrentApplication(client)).catch((error: unknown) => {
-    throw new StageError("repoint", `reading the token's application: ${(error as Error).message}`);
-  });
+  const { token, application, me } = options;
+  if (!token) return warn(`DISCORD_TOKEN is not set, so no application is repointed. ${byHand}`);
+  if (!application || !me) return warn(`dev.application is not set, so no application is repointed. ${byHand}`);
   // Never repoint a production application: only the one named as the Dev Application.
-  if (me.id !== options.application) {
-    return warn(`dev.application (${options.application}) is not the token's application (${me.id}); not changing its endpoint. ${byHand}`);
+  if (me.id !== application) {
+    return warn(`dev.application (${application}) is not the token's application (${me.id}); not changing its endpoint. ${byHand}`);
   }
 
   await withinLimit("probe", options.probeLimit ?? PROBE_LIMIT, `401 from ${endpoint}`, async (observe, signal) => {
@@ -84,15 +68,13 @@ export async function repoint(options: RepointOptions): Promise<void> {
   });
   info(`${endpoint} answers through the tunnel (${elapsed(since)})`);
 
+  const client = new BotClient(token, { maxRateLimitWait: 0, ...(options.transport && { transport: options.transport }) });
   for (let retried = false; ; retried = true) {
     try {
-      await patiently(() => editCurrentApplication(client, fields));
+      await patiently(() => editCurrentApplication(client, fields), info, sleep);
       break;
     } catch (error) {
       if (!(error instanceof DiscordApiError && error.status === 400)) throw new StageError("repoint", (error as Error).message);
-      if (options.publicKey && me.verify_key !== options.publicKey) {
-        throw new StageError("repoint", `DISCORD_PUBLIC_KEY is not the public key of application ${me.id}, so the App rejects Discord's PING: use the Dev Application's.`);
-      }
       if (retried) throw new StageError("repoint", `${error.message}\n${HINT}`);
       info(`Discord could not verify ${endpoint}; retrying once in ${VERIFY_RETRY / 1000}s`);
       await sleep(VERIFY_RETRY);
@@ -132,5 +114,6 @@ function pinned(address: string): LookupFunction {
 function describeOutcome(outcome: number | string): string {
   if (typeof outcome === "string") return outcome;
   if (outcome === 530) return "HTTP 530: Cloudflare cannot route this hostname to a running tunnel";
+  if (outcome === 404) return "HTTP 404: nothing there serves the App; is server() or cloudflare() in the Vite config's plugins?";
   return `HTTP ${outcome}`;
 }

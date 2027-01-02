@@ -2,7 +2,9 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { type Env, install, main } from "../src/create.ts";
-import { generate, type Template } from "../src/templates.ts";
+import { generate, type PackageManager, packageManagerOf, type Template } from "../src/templates.ts";
+import { main as composure } from "../../cli/src/cli.ts";
+import { recordingUi } from "../../cli/src/ui.ts";
 
 const VERSIONS = { composurejs: "^1.2.3", cli: "^1.0.0", vitePlugin: "^1.1.0", vite: "^8.3.5" };
 const tmp = fileURLToPath(new URL("./.tmp/", import.meta.url));
@@ -118,6 +120,77 @@ describe("generate", () => {
   });
 });
 
+const TEMPLATES = ["cloudflare", "node", "bun"] as const;
+const EXEC = { npm: "npx", pnpm: "pnpm exec", yarn: "yarn", bun: "bunx" };
+const MANAGERS = Object.keys(EXEC) as PackageManager[];
+const files = (template: Template, pm: PackageManager) => generate(template, "my-bot", VERSIONS, {}, pm);
+
+/** The commands a text gives in `code`: every span that starts with a package manager, or a command it runs. */
+const commandsIn = (text: string) =>
+  [...text.matchAll(/`([^`\n]+)`/g)].map((m) => m[1]!).filter((code) => /^(npm|npx|pnpm|yarn|bun|bunx|composure|wrangler|vite|node) /.test(code));
+
+describe("the commands a new bot's files name", () => {
+  const all = TEMPLATES.flatMap((template) => MANAGERS.map((pm) => [template, pm] as const));
+
+  test.each(all)("%s with %s: each is a script of package.json, or a command of a dependency", async (template, pm) => {
+    const generated = files(template, pm);
+    const { scripts } = JSON.parse(generated["package.json"]!) as { scripts: Record<string, string> };
+    const commands = [generated["README.md"]!, generated[".env.example"]!, generated["src/app.tsx"]!].flatMap(commandsIn);
+    for (const command of commands) {
+      if (command.startsWith(`${pm} run `)) {
+        expect(scripts, command).toHaveProperty(command.slice(`${pm} run `.length));
+        continue;
+      }
+      // Only where a comment says which tool reads a file.
+      if (command === "composure sync" || command === "wrangler types") continue;
+      expect(command.startsWith(`${EXEC[pm]} `), command).toBe(true);
+      const [tool, name, ...args] = command.slice(EXEC[pm].length + 1).split(" ");
+      if (tool === "composure") {
+        const printed: string[] = [];
+        expect(await composure([name!, "--help"], { env: {}, ui: recordingUi(), out: (t) => printed.push(t), err: (t) => printed.push(t) }), command).toBe(0);
+        for (const flag of args.filter((arg) => arg.startsWith("--"))) expect(printed.join("\n"), command).toContain(flag);
+      } else {
+        expect([template, tool], command).toEqual(["cloudflare", "wrangler"]);
+        expect(["login", "secret", "tail", "types"], command).toContain(name);
+      }
+    }
+    // Every step of the way to an answering /ping.
+    const deploy = generated["README.md"]!.split("## Deploy")[1]!;
+    const steps = template === "cloudflare" ? ["wrangler login", "wrangler secret bulk", "run deploy"] : ["run build", "run start"];
+    const order = [...steps, "composure endpoint", "https://discord.com/oauth2/authorize?client_id=", "run sync", "Type `/ping`"].map((step) => deploy.indexOf(step));
+    expect(order).not.toContain(-1);
+    expect(order).toEqual(order.toSorted((a, b) => a - b));
+  });
+
+  test.each(MANAGERS)("%s is the only package manager they name", (pm) => {
+    for (const template of TEMPLATES) {
+      for (const [path, content] of Object.entries(files(template, pm))) {
+        // pnpm's own file, which the others ignore; and `bun` is also what runs the Bun bot.
+        if (path === "pnpm-workspace.yaml" || path === "package.json") continue;
+        for (const other of MANAGERS.filter((m) => m !== pm))
+          expect(content, `${template} ${path}`).not.toMatch(new RegExp(`\\b(${other}|${EXEC[other]}) (run|exec|install|composure|wrangler|dev|sync|build|test|start)\\b`));
+      }
+    }
+  });
+
+  test("the package manager is the one that ran us, or npm", () => {
+    expect(["npm/11.0.0 node/v26", "pnpm/12.8.0 node/v26.8.1", "yarn/4.1.0", "bun/1.3.0", "deno/2.0", undefined].map(packageManagerOf)).toEqual([
+      "npm",
+      "pnpm",
+      "yarn",
+      "bun",
+      "npm",
+      "npm",
+    ]);
+  });
+
+  test("the README links to add the Dev Application's bot, filled in when its id is known", () => {
+    const link = "https://discord.com/oauth2/authorize?client_id=1100000000000000001&scope=bot+applications.commands";
+    expect(generate("node", "my-bot", VERSIONS, { application: "1100000000000000001" })["README.md"]).toContain(`<${link}>`);
+    expect(files("node", "npm")["README.md"]).toContain("client_id=<Application ID>&scope=bot+applications.commands");
+  });
+});
+
 describe("create-composurejs", () => {
   test("writes the template and installs with the package manager that ran it", async () => {
     const t = env();
@@ -176,6 +249,13 @@ describe("create-composurejs", () => {
     expect(await main(["my-bot", "--template", "node", "--no-install"], env({ interactive: true }).env)).toBe(0);
     expect(prompts.rejected).toEqual(['"12OO": A Discord id is digits only']);
     expect(readFileSync(`${tmp}my-bot/vite.config.ts`, "utf8")).toContain(`composure({ dev: { application: "1100000000000000001", guild: "1200000000000000002" } })`);
+  });
+
+  test("Next steps: this package manager's commands, and the link that adds the Dev Application's bot", async () => {
+    expect(await main(["my-bot", "--no-install", "--application", "1100000000000000001"], env({ userAgent: "npm/11.0.0 node/v26" }).env)).toBe(0);
+    expect(screen.join("")).toContain("https://discord.com/oauth2/authorize?client_id=1100000000000000001&scope=bot+applications.commands");
+    expect(screen.join("")).toMatch(/npm install.*npm run dev/s);
+    expect(readFileSync(`${tmp}my-bot/README.md`, "utf8")).toContain("`npm run deploy`");
   });
 
   test("both questions skipped: dev: {}, filled in later", async () => {
