@@ -630,16 +630,16 @@ describe("values Discord refuses", () => {
   const Two = defineChoices({ a: "A", b: "B" });
 
   test.each([
-    ["color", <Container accentColor={0x1000000}>x</Container>, "<Container> accentColor (0xRRGGBB) must be a whole number, 0-16777215"],
+    ["color", <Container accentColor={0x1000000}>x</Container>, "<Container> accentColor must be a whole number, 0-16777215"],
     ["negative id", <Text id={-1}>x</Text>, "<Text> id must be a whole number, 0-2147483647"],
     [
       "repeated id",
       <Container id={1}>
         <Text id={1}>x</Text>
       </Container>,
-      "<Text> id 1 is already used in this message",
+      "id 1 is used twice in one message (<Container> and <Text>)",
     ],
-    ["empty emoji", row(<Button customId="a" emoji={{}} />), '<Button> emoji must be an emoji ("👍"), "<:name:id>" or { id, name }'],
+    ["empty emoji", row(<Button customId="a" emoji={{}} />), '<Button> emoji must be "👍", "<:name:id>" or { id, name }'],
     [
       "emoji id",
       row(
@@ -649,25 +649,21 @@ describe("values Discord refuses", () => {
       ),
       "<Option> emoji must be",
     ],
-    ["link without a scheme", row(<Button url="example.com/a">x</Button>), '<Button> url "example.com/a" is not a full URL, such as "https://example.com"'],
-    ["relative image", <Gallery children={<Item src="/cat.png" />} />, '<Item> src "/cat.png" is not a full URL'],
+    ["link without a scheme", row(<Button url="example.com/a">x</Button>), "<Button> url must be a full URL"],
+    ["relative image", <Gallery children={<Item src="/cat.png" />} />, "<Item> src must be a full URL"],
     ["long image URL", <Gallery children={<Item src={`https://x.test/${"a".repeat(2048)}`} />} />, "<Item> src is 2063 characters; the limit is 2048"],
     ["empty alt text", <Gallery children={<Item src="https://x.test/a" description="" />} />, "<Item> description must not be empty"],
     ["long Upload alt text", <File src={upload("a.txt", "x", { description: "x".repeat(1025) })} />, "<File> Upload description is 1025 characters; the limit is 1024"],
     ["link with onClick", row(<Button url="https://x.test" label="x" onClick={(c) => c.reply("x")} />), "A link <Button> (url) cannot have a customId or onClick"],
     ["premium with onClick", row(<Button skuId="1" onClick={(c) => c.reply("x")} />), "A premium <Button> (skuId) has no label, emoji, customId, onClick or url"],
-    ["skuId", row(<Button skuId="gold" />), "<Button> skuId must be the id of a SKU"],
-    [
-      "minValues above the default maxValues",
-      row(<StringSelect customId="s" options={Two} minValues={2} />),
-      "<StringSelect> minValues is greater than maxValues, which is 1 unless set",
-    ],
+    ["skuId", row(<Button skuId="gold" />), "<Button> skuId must be an id"],
+    ["minValues above the default maxValues", row(<StringSelect customId="s" options={Two} minValues={2} />), "<StringSelect> minValues is greater than maxValues (1)"],
     ["minValues above maxValues", row(<UserSelect customId="s" minValues={3} maxValues={2} />), "<UserSelect> minValues is greater than maxValues"],
-    ["more defaults than maxValues", row(<UserSelect customId="s" defaultValues={["1", "2"]} />), "<UserSelect> has 2 defaultValues, but takes 1-1"],
-    ["defaults that are not ids", row(<RoleSelect customId="s" defaultValues={["admin"]} />), "<RoleSelect> defaultValues must be ids"],
+    ["more defaults than maxValues", row(<UserSelect customId="s" defaultValues={["1", "2"]} />), "<UserSelect> defaultValues must be up to 1 ids"],
+    ["defaults that are not ids", row(<RoleSelect customId="s" defaultValues={["admin"]} />), "<RoleSelect> defaultValues must be up to 1 ids"],
     ["select without an action", row(<UserSelect />), "<UserSelect> has no action: give it onSelect or customId"],
     ["one radio option", input(<RadioGroup name="r" options={defineChoices({ a: "A" })} />), "<RadioGroup> needs 2-10 options, it has 1"],
-    ["file type", input(<FileUpload name="f" fileTypes={["pdf"]} />), '<FileUpload> fileTypes must be at most 10 of "image", "video", "audio" and extensions such as ".pdf"'],
+    ["file type", input(<FileUpload name="f" fileTypes={["pdf"]} />), '<FileUpload> fileTypes must be up to 10 of "image", "video", "audio" or extensions like ".pdf"'],
     ["required with minValues 0", input(<UserSelect name="u" required minValues={0} />), "<UserSelect> is required, so minValues cannot be 0"],
     [
       "empty Label description",
@@ -683,14 +679,10 @@ describe("values Discord refuses", () => {
       "A modal can hold at most 4000 characters of text, this View has 5000",
     ],
     ["mentions both ways", <Message allowedMentions={{ parse: ["users"], users: ["1"] }}>x</Message>, '<Message> allowedMentions takes users or parse: ["users"], not both'],
-    ["101 mentions", <Message allowedMentions={{ roles: Array.from({ length: 101 }, (_, i) => `${i}`) }}>x</Message>, "<Message> allowedMentions roles must be at most 100 ids"],
+    ["101 mentions", <Message allowedMentions={{ roles: Array.from({ length: 101 }, (_, i) => `${i}`) }}>x</Message>, "<Message> allowedMentions roles must be up to 100 ids"],
     // An object is no Child for TypeScript; one typed any gets here.
-    [
-      "an object as a child",
-      <Text>{{ id: "1", username: "ada" } as never}</Text>,
-      "<Text> has an object (id, username) as a child; render text or a tag, such as one of its fields",
-    ],
-    ["a function as a child", <Container>{(() => "x") as never}</Container>, "<Container> has a function as a child"],
+    ["an object as a child", <Text>{{ id: "1", username: "ada" } as never}</Text>, "<Text> cannot hold this object (id, username) as a child; render text or a tag"],
+    ["a function as a child", <Container>{(() => "x") as never}</Container>, "<Container> cannot hold this function () as a child"],
   ])("%s", async (_, view, message) => {
     await fails(view, message);
   });
@@ -705,7 +697,7 @@ describe("values Discord refuses", () => {
     );
     await fails(
       <Items items={["a", "b"]} />,
-      /is used twice in one message \(<Button> and <Button>\)\. In a loop, have each handler read something that differs, such as `item\.id`/,
+      /is used twice in one message \(<Button> and <Button>\)\. In a loop, each handler must read something that differs, such as `item\.id`/,
     );
   });
 

@@ -13,6 +13,7 @@ import {
   type Role,
   userCommand,
 } from "composurejs";
+import { type SyncConfig, targets } from "composurejs/sync";
 import * as t from "composurejs/testing";
 
 const Flavor = defineChoices({ chocolate: "Chocolate chip", oat: "Oatmeal raisin" });
@@ -168,11 +169,11 @@ describe("Options", () => {
 
   const defined = (o: unknown) => () => command({ name: "x", description: "X", options: { o } as never, handler: () => "x" });
   const choices = (...values: unknown[]) => values.map((value, i) => ({ name: `c${i}`, value })) as never;
-  const whole = "must be a whole number between -2^53 and 2^53";
+  const whole = "must be a whole number within 2^53";
 
   test.each([
     ["minLength above maxLength", option.string("o", { minLength: 10, maxLength: 5 }), "minLength is greater than maxLength"],
-    ["fractional length", option.string("o", { minLength: 1.5 }), "minLength must be a whole number, 0-6000"],
+    ["fractional length", option.string("o", { minLength: 1.5 }), "minLength must be a whole number up to 6000"],
     [
       "two choices, one name",
       option.string("o").choices([
@@ -181,12 +182,12 @@ describe("Options", () => {
       ]),
       'two choices are named "A"',
     ],
-    ["string choice of an integer", option.integer("o").choices(choices("1")), `choice "c0" value ${whole}, not "1"`],
-    ["fractional choice of an integer", option.integer("o").choices(choices(1, 1.5)), `choice "c1" value ${whole}, not 1.5`],
-    ["string choice of a number", option.number("o").choices(choices("1.5")), 'choice "c0" value must be a number, not "1.5"'],
-    ["fractional integer bound", option.integer("o", { min: 0.5 }), `min ${whole}, not 0.5`],
+    ["string choice of an integer", option.integer("o").choices(choices("1")), `choice "c0" value ${whole}, not string 1`],
+    ["fractional choice of an integer", option.integer("o").choices(choices(1, 1.5)), `choice "c1" value ${whole}, not number 1.5`],
+    ["string choice of a number", option.number("o").choices(choices("1.5")), 'choice "c0" value must be a finite number, not string 1.5'],
+    ["fractional integer bound", option.integer("o", { min: 0.5 }), `min ${whole}, not number 0.5`],
     ["integer bound past 2^53", option.integer("o", { max: 2 ** 53 }), `max ${whole}`],
-    ["infinite bound", option.number("o", { max: Number.POSITIVE_INFINITY }), "max must be a number, not Infinity"],
+    ["infinite bound", option.number("o", { max: Number.POSITIVE_INFINITY }), "max must be a finite number, not number Infinity"],
   ])("%s", (_, o, message) => {
     expect(defined(o)).toThrow(AppConfigError);
     expect(defined(o)).toThrow(`Command "/x" option "o"`);
@@ -204,7 +205,7 @@ describe("Options", () => {
 
   test("empty or repeated contexts, and permissions that are no bit set", () => {
     const top = (extra: object) => () => userCommand({ name: "Wave", handler: () => "x", ...extra });
-    expect(top({ contexts: [] })).toThrow(`User Command "Wave": contexts must list at least one, each once; leave it out for Discord's default`);
+    expect(top({ contexts: [] })).toThrow(`User Command "Wave": contexts must list at least one, each once, or be left out`);
     expect(top({ integrationTypes: ["userInstall", "userInstall"] })).toThrow("integrationTypes must list at least one, each once");
     expect(top({ defaultMemberPermissions: "admin" })).toThrow("defaultMemberPermissions must be a bigint");
   });
@@ -226,7 +227,8 @@ describe("Options", () => {
   });
 });
 
-describe("Limits Discord applies when Commands are synced", () => {
+describe("Limits of what one Sync sends, checked by Sync", () => {
+  const sync = (app: App, config: Partial<SyncConfig> = {}) => targets(app.definitions(), { token: "", applicationId: "", scopes: {}, ...config });
   const long = (i: number) => "x".repeat(100 - String(i).length) + i;
   const wide = (localizations?: object) =>
     command({
@@ -240,10 +242,10 @@ describe("Limits Discord applies when Commands are synced", () => {
     });
 
   test("8000 characters per Command, each text at its longest translation", () => {
-    expect(() => new App().command(wide()).check()).not.toThrow();
+    expect(() => sync(new App().command(wide()))).not.toThrow();
     // 7514 characters: a shorter translation counts for nothing, a longer one by its excess.
     const fr = (length: number) => ({ options: { o0: { choices: Object.fromEntries(Array.from({ length: 25 }, (_, i) => [long(i).slice(50), "y".repeat(length)])) } } });
-    expect(() => new App().command(wide({ fr: fr(100), de: fr(50) })).check()).not.toThrow();
+    expect(() => sync(new App().command(wide({ fr: fr(100), de: fr(50) })))).not.toThrow();
     const bigger = group({
       name: "big",
       description: "Big",
@@ -257,19 +259,20 @@ describe("Limits Discord applies when Commands are synced", () => {
         }),
       ],
     });
-    expect(() => new App().command(bigger).check()).toThrow(/^Command "\/big" has \d+ characters of names, descriptions and choice values.* the limit is 8000\. Shorten them/);
+    expect(() => sync(new App().command(bigger))).toThrow(/^\/big has \d+ characters of names, descriptions and choice values.* the limit is 8000\. Shorten them/);
   });
 
-  test("100 slash Commands and 15 context menu Commands of each kind, per Scope", () => {
+  test("100 slash Commands and 15 context menu Commands of each kind, per target", () => {
     const app = new App();
     const slash = (i: number, scope?: string) => command({ name: `c${i}`, description: "C", handler: () => "x", ...(scope && { scope }) });
     for (let i = 0; i < 100; i++) app.command(slash(i));
     app.command(slash(100, "staff"));
     for (let i = 0; i < 15; i++) app.command(userCommand({ name: `U${i}`, handler: () => "x" })).command(messageCommand({ name: `M${i}`, handler: () => "x" }));
-    expect(() => app.check()).not.toThrow();
+    expect(() => sync(app, { scopes: { STAFF: ["100000000000000001"] } })).not.toThrow();
+    // What `--guild` sends to one server counts together.
+    expect(() => sync(app, { guild: "100000000000000001" })).toThrow("/c100 is Command 101 of its type for guild 100000000000000001; Discord takes 100.");
     app.command(slash(101));
-    expect(() => app.definitions()).toThrow('Command "/c101" is global Command 101 of its type; Discord takes 100.');
-    expect(() => new App().command(userCommand({ name: "a", handler: () => "x", scope: "staff" })).check()).not.toThrow();
+    expect(() => sync(app, { scopes: { STAFF: ["100000000000000001"] } })).toThrow("/c101 is Command 101 of its type for global; Discord takes 100.");
   });
 });
 

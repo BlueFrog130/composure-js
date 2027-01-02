@@ -425,25 +425,6 @@ function commandLocales(path: string, options: Options, localizations: Localizat
   return out;
 }
 
-interface Counted {
-  name?: string;
-  description?: string;
-  value?: unknown;
-  name_localizations?: LocaleMap | null;
-  description_localizations?: LocaleMap | null;
-  options?: readonly Counted[];
-  choices?: readonly Counted[] | null;
-}
-
-/** @internal The characters Discord counts in a definition: every name, description and Choice value, each at its longest translation. */
-export function definitionLength(d: object): number {
-  const { name = "", description = "", value, name_localizations, description_localizations, options = [], choices } = d as Counted;
-  const longest = (text: string, locales?: LocaleMap | null) => Math.max(text.length, ...Object.values(locales ?? {}).map((l) => l.length));
-  let length = longest(name, name_localizations) + longest(description, description_localizations) + (typeof value === "string" ? value.length : 0);
-  for (const child of [...options, ...(choices ?? [])]) length += definitionLength(child);
-  return length;
-}
-
 function withOptions<T>(options: T[]): { options?: T[] } {
   return options.length > 0 ? { options } : {};
 }
@@ -451,13 +432,10 @@ function withOptions<T>(options: T[]): { options?: T[] } {
 function pickTopLevel(path: string, config: TopLevelConfig): TopLevelConfig {
   for (const key of ["contexts", "integrationTypes"] as const) {
     const list = config[key];
-    if (list && (list.length === 0 || new Set<string>(list).size < list.length)) {
-      throw new AppConfigError(`${path}: ${key} must list at least one, each once${list.length === 0 ? "; leave it out for Discord's default" : ""}`);
-    }
+    if (list && (list.length === 0 || new Set<string>(list).size < list.length)) throw new AppConfigError(`${path}: ${key} must list at least one, each once, or be left out`);
   }
-  const { defaultMemberPermissions: permissions } = config;
-  if (permissions !== undefined && permissions !== null && !/^\d+$/.test(String(permissions))) {
-    throw new AppConfigError(`${path}: defaultMemberPermissions must be a bigint such as Permission.BanMembers, or its decimal digits`);
+  if (!/^\d+$/.test(String(config.defaultMemberPermissions ?? 0))) {
+    throw new AppConfigError(`${path}: defaultMemberPermissions must be a bigint such as Permission.BanMembers, or its digits`);
   }
   const out: Record<string, unknown> = {};
   for (const key of TOP_LEVEL_KEYS) if (config[key] !== undefined) out[key] = config[key];

@@ -160,12 +160,9 @@ export function checkLength(what: string, value: string, min: number, max: numbe
 
 /** Discord takes an integer Option's numbers as far as JSON carries them exactly, and any finite one for a number Option. */
 function checkNumber(at: string, type: number, value: unknown): void {
-  const integer = type === OptionType.Integer;
-  if (!(integer ? Number.isSafeInteger(value) : Number.isFinite(value))) {
-    throw new AppConfigError(
-      `${at} must be a ${integer ? "whole number between -2^53 and 2^53" : "number"}, not ${typeof value === "string" ? `"${value.slice(0, 40)}"` : String(value)}`,
-    );
-  }
+  const whole = type === OptionType.Integer;
+  if (!(whole ? Number.isSafeInteger(value) : Number.isFinite(value)))
+    throw new AppConfigError(`${at} must be ${whole ? "a whole number within 2^53" : "a finite number"}, not ${typeof value} ${String(value)}`);
 }
 
 /** Checks Options against Discord's rules, naming the offending path. */
@@ -187,17 +184,14 @@ export function checkOptions(path: string, options: Options): void {
         else throw new AppConfigError(`${at}: choice values of a string Option must be strings`);
       }
     }
+    const { min, max, minLength, maxLength } = spec;
     for (const limit of ["min", "max"] as const) if (spec[limit] !== undefined) checkNumber(`${at} ${limit}`, spec.type, spec[limit]);
-    if (spec.min !== undefined && spec.max !== undefined && spec.min > spec.max) throw new AppConfigError(`${at}: min is greater than max`);
-    for (const [limit, least] of [
-      ["minLength", 0],
-      ["maxLength", 1],
-    ] as const) {
-      const length = spec[limit];
-      if (length !== undefined && !(Number.isInteger(length) && length >= least && length <= 6000))
-        throw new AppConfigError(`${at}: ${limit} must be a whole number, ${least}-6000`);
+    for (const limit of ["minLength", "maxLength"] as const) {
+      const length = spec[limit] ?? 1;
+      if (!Number.isInteger(length) || length < (limit === "minLength" ? 0 : 1) || length > 6000) throw new AppConfigError(`${at}: ${limit} must be a whole number up to 6000`);
     }
-    if (spec.minLength !== undefined && spec.maxLength !== undefined && spec.minLength > spec.maxLength) throw new AppConfigError(`${at}: minLength is greater than maxLength`);
+    if (min! > max!) throw new AppConfigError(`${at}: min is greater than max`);
+    if (minLength! > maxLength!) throw new AppConfigError(`${at}: minLength is greater than maxLength`);
   }
 }
 

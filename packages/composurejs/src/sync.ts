@@ -3,6 +3,7 @@
 // targets with changes are overwritten with one bulk request each, the others are left alone.
 import type { RESTPostAPIApplicationCommandsJSONBody } from "discord-api-types/v10";
 import type { ScopedDefinition } from "./app.ts";
+import type { LocaleMap } from "./options.ts";
 import { APPLICATION_ID_VAR, TOKEN_VAR } from "./credentials.ts";
 import { BotClient, type RestOptions } from "./rest/client.ts";
 import { bulkOverwriteGlobalCommands, bulkOverwriteGuildCommands, getGlobalCommands, getGuildCommands } from "./rest/endpoints.ts";
@@ -78,6 +79,10 @@ export interface Target {
 const ENTRY_POINT = 4;
 const isEntryPoint = (d: Pick<Definition, "type">) => d.type === ENTRY_POINT;
 
+/** What Discord takes: characters per Command, and Commands per target by type (slash, user, message, Entry Point). */
+const MAX_LENGTH = 8000;
+const MAX_COMMANDS: Record<number, number> = { 1: 100, 2: 15, 3: 15, 4: 1 };
+
 const GLOBAL_ONLY = ["contexts", "integration_types", "dm_permission"] as const;
 
 /** Guild Commands cannot carry the global-only install settings. */
@@ -130,14 +135,47 @@ export function targets(definitions: readonly ScopedDefinition[], config: SyncCo
     }
   }
 
-  for (const t of out.values()) {
-    const seen = new Set<string>();
-    for (const d of t.commands) {
-      if (seen.has(keyOf(d))) throw new SyncError(`${label(d)} would be sent twice to ${t.label}`);
-      seen.add(keyOf(d));
+  for (const t of out.values()) checkTarget(t);
+  return [...out.values()];
+}
+
+/** Throws for what Discord would refuse of a target as a whole, which no Command can see on its own. */
+function checkTarget({ label: where, commands }: Target): void {
+  const seen = new Set<string>();
+  const counts: Record<number, number> = {};
+  for (const d of commands) {
+    if (seen.has(keyOf(d))) throw new SyncError(`${label(d)} would be sent twice to ${where}`);
+    seen.add(keyOf(d));
+    const type = d.type ?? 1;
+    const count = (counts[type] = (counts[type] ?? 0) + 1);
+    const most = MAX_COMMANDS[type] ?? Infinity;
+    if (count > most) throw new SyncError(`${label(d)} is Command ${count} of its type for ${where}; Discord takes ${most}. Group some as subcommands, or drop some`);
+    const length = definitionLength(d);
+    if (length > MAX_LENGTH) {
+      throw new SyncError(
+        `${label(d)} has ${length} characters of names, descriptions and choice values, each at its longest translation; the limit is ${MAX_LENGTH}. Shorten them, or suggest choices with autocomplete`,
+      );
     }
   }
-  return [...out.values()];
+}
+
+interface Counted {
+  name?: string;
+  description?: string;
+  value?: unknown;
+  name_localizations?: LocaleMap | null;
+  description_localizations?: LocaleMap | null;
+  options?: readonly Counted[];
+  choices?: readonly Counted[] | null;
+}
+
+/** The characters Discord counts in a definition: every name, description and Choice value, each at its longest translation. */
+function definitionLength(d: object): number {
+  const { name = "", description = "", value, name_localizations, description_localizations, options = [], choices } = d as Counted;
+  const longest = (text: string, locales?: LocaleMap | null) => Math.max(text.length, ...Object.values(locales ?? {}).map((l) => l.length));
+  let length = longest(name, name_localizations) + longest(description, description_localizations) + (typeof value === "string" ? value.length : 0);
+  for (const child of [...options, ...(choices ?? [])]) length += definitionLength(child);
+  return length;
 }
 
 export type ChangeKind = "create" | "update" | "delete";

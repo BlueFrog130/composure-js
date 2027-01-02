@@ -1,6 +1,7 @@
 // Random Views and Command Definitions against Discord's OpenAPI spec: whatever render and the
 // definers accept, the spec must accept too, or a user sees "This interaction failed" with no error.
 // The values lean on the edges of each rule, and the seed is fixed, so a failure always reproduces.
+import { SyncError, targets } from "composurejs/sync";
 import { expect, test } from "vitest";
 import {
   App,
@@ -269,16 +270,14 @@ test("what the definers accept, the spec accepts", () => {
   };
 
   const bodies = [requestBody("/applications/{application_id}/commands", "put"), requestBody("/applications/{application_id}/guilds/{guild_id}/commands", "put")];
+  const sync = { token: "", applicationId: "", scopes: {} };
   const result = tally();
   for (let i = 0; i < 4000; i++) {
     let sent: unknown;
     try {
-      sent = new App()
-        .command(definition())
-        .definitions()
-        .map((d) => d.definition);
+      sent = targets(new App().command(definition()).definitions(), sync)[0]!.commands;
     } catch (error) {
-      if (!(error instanceof AppConfigError)) throw error;
+      if (!(error instanceof AppConfigError || error instanceof SyncError)) throw error;
       continue;
     }
     sent = (JSON.parse(JSON.stringify(sent)) as Record<string, unknown>[]).map(asSpecified);

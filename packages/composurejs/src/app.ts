@@ -1,12 +1,10 @@
 import type { RESTPostAPIApplicationCommandsJSONBody } from "discord-api-types/v10";
-import { type AnyCommand, definitionLength } from "./command.ts";
+import type { AnyCommand } from "./command.ts";
 import type { Context } from "./context.ts";
 import { type Credentials, credentialsFromEnv } from "./credentials.ts";
 import { routeKey } from "./codec.ts";
-import { CommandType } from "./discord.ts";
 import { AppConfigError } from "./errors.ts";
 import type { EventHandler } from "./events.ts";
-import { LIMITS } from "./jsx/render.ts";
 import { createLogger, defaultLogger, type Logger, type LoggerOptions, serializeError } from "./log.ts";
 import type { Middleware } from "./middleware.ts";
 import { handleInteraction } from "./pipeline.ts";
@@ -150,32 +148,12 @@ export class App<E extends Env = Env> {
 
   /** The Command Definitions this tree publishes, with their Scope (none: global). What Sync makes Discord match. */
   definitions(): ScopedDefinition[] {
-    const counts = new Map<string, number>();
-    return [...this.#build().commands.values()].map(({ command }) => {
-      const { scope } = command.topLevel;
-      const definition = command.definition();
-      // Checked here and not in the build, so a cold start does not pay for it.
-      const length = definitionLength(definition);
-      if (length > LIMITS.commandLength) {
-        throw new AppConfigError(
-          `${describe(command)} has ${length} characters of names, descriptions and choice values, each at its longest translation; the limit is ${LIMITS.commandLength}. Shorten them, or suggest choices with autocomplete`,
-        );
-      }
-      const key = `${command.type}:${scope ?? ""}`;
-      const count = (counts.get(key) ?? 0) + 1;
-      counts.set(key, count);
-      const most = command.type === CommandType.ChatInput ? LIMITS.commands : LIMITS.menuCommands;
-      if (count > most) {
-        const where = scope === undefined ? "global" : `Scope "${scope}"`;
-        throw new AppConfigError(`${describe(command)} is ${where} Command ${count} of its type; Discord takes ${most}. Group some as subcommands, or drop some`);
-      }
-      return { scope, definition };
-    });
+    return [...this.#build().commands.values()].map(({ command }) => ({ scope: command.topLevel.scope, definition: command.definition() }));
   }
 
-  /** Checks everything Discord would refuse when the Commands are synced, throwing an {@link AppConfigError}. Ship it in a test. */
+  /** Builds the tree and throws an {@link AppConfigError} for any rule it breaks. Ship it in a test. */
   check(): void {
-    this.definitions();
+    this.#build();
   }
 
   /** Answers one platform request: verify, parse, dispatch, render (ADR 0007). */
