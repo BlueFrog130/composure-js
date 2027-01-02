@@ -182,7 +182,8 @@ export const app = new App()
   })
   .use(
     middleware((c, next) => {
-      console.log(c.raw);
+      // Not c.raw: it holds the Interaction token, which lets its holder answer as the bot
+      c.log.debug({ msg: "Interaction" });
       return next();
     }),
   );

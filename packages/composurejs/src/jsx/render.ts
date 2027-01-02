@@ -7,8 +7,8 @@ import { prefixOf, withRoute } from "../codec.ts";
 import { localRef, uncompiledHandler } from "../handlers.ts";
 import { RenderError } from "../errors.ts";
 import type { Choices } from "../options.ts";
-import { INPUTS, SELECTS } from "../placement.ts";
-import { type Child, type ElementNode, isNode } from "./node.ts";
+import { ACCESSORY, INPUTS, SELECTS } from "../tags.ts";
+import { createNode, type Child, type ElementNode, isNode } from "./node.ts";
 
 /** Discord's limits, checked before it sees a message. */
 export const LIMITS = {
@@ -20,6 +20,7 @@ export const LIMITS = {
   groupOptions: 10,
   customId: 100,
   buttonLabel: 80,
+  emojiName: 32,
   url: 512,
   optionText: 100,
   placeholder: 150,
@@ -27,12 +28,18 @@ export const LIMITS = {
   galleryItems: 10,
   mediaDescription: 1024,
   files: 10,
+  fileTypes: 10,
   modalTitle: 45,
   modalComponents: 5,
   labelText: 45,
   labelDescription: 100,
   inputPlaceholder: 100,
   inputLength: 4000,
+  mediaUrl: 2048,
+  /** The largest numeric `id` of a component. */
+  componentId: 2 ** 31 - 1,
+  /** Users, and roles, listed in `allowedMentions`. */
+  mentions: 100,
 } as const;
 
 export interface MessageData {
@@ -61,6 +68,8 @@ type Json = Record<string, unknown>;
 type Flat = ElementNode | string;
 
 const UPLOAD_NAME = /^[\w.-]+$/;
+const SNOWFLAKE = /^\d+$/;
+const FILE_TYPE = /^(?:image|video|audio|\..{1,15})$/i;
 
 const tag = (name: string) => `<${name}>`;
 
@@ -76,7 +85,8 @@ const FORM = Symbol.for("composurejs.form");
 class Walk {
   components = 0;
   textLength = 0;
-  readonly customIds = new Map<string, string>();
+  /** Tags by the custom_ids and ids they took. */
+  readonly seen = new Map<string, string>();
   readonly files = new Map<string, Upload>();
   /** Rendering a Form's Labels, whose input names carry how they decode. */
   inForm = false;
@@ -86,23 +96,39 @@ class Walk {
     readonly route: string | undefined,
   ) {}
 
-  /** Counts a component toward the 40. */
-  add<T extends Json>(json: T): T {
+  /** A component of a tag, with the props in {@link SENT}; counted toward the 40. */
+  add(type: number, node: ElementNode): Json {
     this.components++;
-    return json;
+    const out: Json = { type, ...sent(node) };
+    // 0 is the same as none.
+    if (out.id) this.once(`id ${out.id as number}`, node.tag);
+    return out;
+  }
+
+  /** Throws when two components of a View share what must be their own. */
+  once(what: string, owner: string, name = what, hint = ""): void {
+    const first = this.seen.get(what);
+    check(!first, `${name} is used twice in one ${this.root} (${tag(first!)} and ${tag(owner)})${hint}`);
+    this.seen.set(what, owner);
+  }
+
+  get root(): string {
+    return this.modal ? "modal" : "message";
+  }
+
+  checkTextLength(): void {
+    check(this.textLength <= LIMITS.textLength, `A ${this.root} can hold at most ${LIMITS.textLength} characters of text, this View has ${this.textLength}`);
   }
 
   customId(value: unknown, owner: string, register = true): string {
-    if (typeof value !== "string" || value === "") throw new RenderError(`${tag(owner)} needs a customId`);
-    if (value.length > LIMITS.customId) {
-      throw new RenderError(
-        `${tag(owner)} custom_id is ${value.length} characters; the limit is ${LIMITS.customId}. Carry an id and load the rest instead (custom_id ${idOf(value)})`,
-      );
-    }
-    const first = this.customIds.get(value);
-    if (first) throw new RenderError(`custom_id ${idOf(value)} is used twice in one ${this.modal ? "modal" : "message"} (${tag(first)} and ${tag(owner)})`);
-    if (register) this.customIds.set(value, owner);
-    return value;
+    check(typeof value === "string" && value !== "", `${tag(owner)} needs a customId`);
+    const id = value as string;
+    check(
+      id.length <= LIMITS.customId,
+      `${tag(owner)} custom_id is ${id.length} characters; the limit is ${LIMITS.customId}. Carry an id and load the rest instead (custom_id ${idOf(id)})`,
+    );
+    if (register) this.once(`custom_id ${id}`, owner, `custom_id ${idOf(id)}`, this.modal ? "" : ". In a loop, each handler must read something that differs, such as `item.id`");
+    return id;
   }
 
   /** A media URL; Uploads are attached and referenced as `attachment://<name>`. */
@@ -111,10 +137,12 @@ class Walk {
       if (!UPLOAD_NAME.test(src.name)) throw new RenderError(`Upload name "${src.name}" in ${tag(owner)} may only use letters, digits, "_", "-" and "."`);
       const existing = this.files.get(src.name);
       if (existing && existing !== src) throw new RenderError(`Two different Uploads are named "${src.name}"`);
+      checkText(owner, "Upload description", src.description, LIMITS.mediaDescription);
       this.files.set(src.name, src);
       return `attachment://${src.name}`;
     }
     if (typeof src !== "string" || src === "") throw new RenderError(`${tag(owner)} needs a src`);
+    checkUrl(owner, "src", src, LIMITS.mediaUrl);
     return src;
   }
 }
@@ -134,11 +162,11 @@ export async function render(view: Child, options: RenderOptions = {}): Promise<
 
   const walk = new Walk(false, options.route);
   const message = typeof only === "object" && only.tag === "Message" ? only : undefined;
-  const children = message ? await flatten(message.props.children as Child) : roots;
+  const children = message ? await childrenOf(message) : roots;
   const components = (await renderBlocks(children, undefined, walk)) as unknown as APIMessageTopLevelComponent[];
   if (components.length === 0) throw new RenderError("The View renders no components");
   if (walk.components > LIMITS.components) throw new RenderError(`A message can hold at most ${LIMITS.components} components, this View has ${walk.components}`);
-  if (walk.textLength > LIMITS.textLength) throw new RenderError(`A message can hold at most ${LIMITS.textLength} characters of text, this View has ${walk.textLength}`);
+  walk.checkTextLength();
   if (walk.files.size > LIMITS.files) throw new RenderError(`A message can carry at most ${LIMITS.files} files, this View has ${walk.files.size}`);
 
   const props = (message?.props ?? {}) as { ephemeral?: boolean; suppressNotifications?: boolean; allowedMentions?: AllowedMentions };
@@ -157,22 +185,27 @@ export async function renderMessage(view: Child, options: RenderOptions = {}): P
   return rendered;
 }
 
-async function flatten(child: Child, out: Flat[] = []): Promise<Flat[]> {
+async function flatten(child: Child, parent?: string, out: Flat[] = []): Promise<Flat[]> {
   if (child === null || child === undefined || typeof child === "boolean") return out;
   if (typeof child === "string") out.push(child);
   else if (typeof child === "number" || typeof child === "bigint") out.push(String(child));
-  else if (child instanceof Promise) await flatten((await (child as Promise<unknown>)) as Child, out);
+  else if (child instanceof Promise) await flatten((await (child as Promise<unknown>)) as Child, parent, out);
   else if (isNode(child)) {
-    if (child.tag === "Fragment") await flatten(child.props.children as Child, out);
+    if (child.tag === "Fragment") await flatten(child.props.children as Child, parent, out);
     else out.push(child);
-  } else for (const c of child) await flatten(c, out);
+  } else if (typeof child === "object" && Symbol.iterator in child) for (const c of child) await flatten(c, parent, out);
+  else {
+    // Only its keys: what an object holds stays out of the logs.
+    throw new RenderError(`${tag(parent ?? "Message")} cannot hold this ${typeof child} (${Object.keys(child).slice(0, 5).join(", ")}) as a child; render text or a tag`);
+  }
   return out;
 }
 
-const childrenOf = (node: ElementNode) => flatten(node.props.children as Child);
+const childrenOf = (node: ElementNode) => flatten(node.props.children as Child, node.tag);
 
 function misplaced(child: Flat, parent: string | undefined): RenderError {
   const what = typeof child === "string" ? "text" : tag(child.tag);
+  if (parent === "Label" && typeof child === "string") return new RenderError("text cannot go inside <Label>; use its text and description props");
   if (typeof child !== "string" && (child.tag === "Message" || child.tag === "Modal")) {
     return new RenderError(`${what} can only be the root of a View`);
   }
@@ -189,10 +222,47 @@ function checkText(owner: string, field: string, value: string | undefined, max:
   check(value.length <= max, `${tag(owner)} ${field} is ${value.length} characters; the limit is ${max}`);
 }
 
+function must(ok: boolean, owner: string, field: string, rule: string): void {
+  check(ok, `${tag(owner)} ${field} must be ${rule}`);
+}
+
+function checkIds(owner: string, field: string, ids: readonly string[], max: number): void {
+  must(ids.length <= max && ids.every((id) => SNOWFLAKE.test(id)), owner, field, `up to ${max} ids`);
+}
+
+function checkCount(owner: string, what: string, count: number, max: number, min = 1): void {
+  check(count >= min && count <= max, `A ${tag(owner)} holds ${min}-${max} ${what}, this one has ${count}`);
+}
+
+/** Any scheme: which ones Discord takes is for it to say. */
+function checkUrl(owner: string, field: string, url: string, max: number): void {
+  checkText(owner, field, url, max, 1);
+  must(url.startsWith("attachment://") || URL.canParse(url), owner, field, "a full URL");
+}
+
+const unique = <T>(values: readonly T[]): T[] => [...new Set(values)];
+
+function checkWhole(owner: string, field: string, value: unknown, max: number): void {
+  must(value === undefined || (Number.isInteger(value) && (value as number) >= 0 && (value as number) <= max), owner, field, `a whole number, 0-${max}`);
+}
+
+/** Props sent as they are by every tag that has them. */
+const SENT = ["id", "spoiler", "divider", "disabled", "required", "default", "placeholder", "description"];
+
+function sent({ tag: owner, props }: ElementNode): Json {
+  const out: Json = {};
+  for (const prop of SENT) if (props[prop] !== undefined) out[prop] = props[prop];
+  const { placeholder, description } = out as { placeholder?: string; description?: string };
+  checkWhole(owner, "id", out.id, LIMITS.componentId);
+  checkText(owner, "placeholder", placeholder, owner === "TextInput" ? LIMITS.inputPlaceholder : LIMITS.placeholder);
+  checkText(owner, "description", description, "src" in props ? LIMITS.mediaDescription : LIMITS.labelDescription, owner === "Option" ? 0 : 1);
+  return out;
+}
+
 /** Joins text children (strings and `<br />`), rejecting any other tag. */
-async function textOf(node: ElementNode, field = "children"): Promise<string> {
+async function textOf(node: ElementNode): Promise<string> {
   let out = "";
-  for (const child of await flatten(node.props[field] as Child)) {
+  for (const child of await childrenOf(node)) {
     if (typeof child === "string") out += child;
     else if (child.tag === "br") out += "\n";
     else throw misplaced(child, node.tag);
@@ -200,305 +270,247 @@ async function textOf(node: ElementNode, field = "children"): Promise<string> {
   return out;
 }
 
-/** Bare text and `<br />` between blocks join into one Text Display. */
-async function renderBlocks(children: Flat[], parent: "Container" | undefined, walk: Walk): Promise<Json[]> {
+/** Renders children in order; bare text and `<br />` between tags join into one Text Display. */
+async function renderChildren(children: readonly Flat[], walk: Walk, one: (node: ElementNode) => Json | Promise<Json>): Promise<Json[]> {
   const out: Json[] = [];
-  let text: string | undefined;
-  const flush = () => {
-    if (text !== undefined && text.trim() !== "") out.push(textDisplay(text, walk));
-    text = undefined;
-  };
-  for (const child of children) {
-    if (typeof child === "string" || child.tag === "br") {
-      text = (text ?? "") + (typeof child === "string" ? child : "\n");
-      continue;
-    }
-    flush();
-    switch (child.tag) {
-      case "Text":
-        out.push(await renderText(child, walk));
-        break;
-      case "Container":
-        if (parent === "Container") throw misplaced(child, parent);
-        out.push(await renderContainer(child, walk));
-        break;
-      case "Section":
-        out.push(await renderSection(child, walk));
-        break;
-      case "Row":
-        out.push(await renderRow(child, walk));
-        break;
-      case "Gallery":
-        out.push(await renderGallery(child, walk));
-        break;
-      case "Separator":
-        out.push(renderSeparator(child, walk));
-        break;
-      case "File":
-        out.push(renderFile(child, walk));
-        break;
-      default:
-        throw misplaced(child, parent);
+  let text = "";
+  for (const child of [...children, undefined]) {
+    if (typeof child === "string") text += child;
+    else if (child?.tag === "br") text += "\n";
+    else {
+      if (text.trim() !== "") out.push(await renderText(createNode("Text", { content: text }), walk));
+      text = "";
+      if (child) out.push(await one(child));
     }
   }
-  flush();
   return out;
 }
 
-function textDisplay(content: string, walk: Walk, id?: unknown): Json {
-  walk.textLength += content.length;
-  return walk.add({ type: 10, ...withId(id), content });
+/** What goes at the top of a message and, but for itself, in a `<Container>`. */
+const BLOCKS: Record<string, (node: ElementNode, walk: Walk) => Json | Promise<Json>> = {
+  Text: renderText,
+  Container: renderContainer,
+  Section: renderSection,
+  Row: renderRow,
+  Gallery: renderGallery,
+  Separator: renderSeparator,
+  File: renderFile,
+};
+
+const renderBlocks = (children: readonly Flat[], parent: "Container" | undefined, walk: Walk): Promise<Json[]> =>
+  renderChildren(children, walk, (child) => {
+    const block = BLOCKS[child.tag];
+    if (!block || child.tag === parent) throw misplaced(child, parent);
+    return block(child, walk);
+  });
+
+/** The tags inside a tag that takes only `tags`; the blanks JSX leaves between them are dropped. */
+async function tagsOf(node: ElementNode, tags: readonly string[]): Promise<ElementNode[]> {
+  const out: ElementNode[] = [];
+  for (const child of await childrenOf(node)) {
+    if (typeof child === "string" ? child.trim() !== "" : !tags.includes(child.tag)) throw misplaced(child, node.tag);
+    if (typeof child !== "string") out.push(child);
+  }
+  return out;
 }
 
 async function renderText(node: ElementNode, walk: Walk): Promise<Json> {
   const content = typeof node.props.content === "string" ? node.props.content : await textOf(node);
   check(content.trim() !== "", "<Text> is empty; Discord rejects empty text");
-  return textDisplay(content, walk, node.props.id);
+  walk.textLength += content.length;
+  return { ...walk.add(10, node), content };
 }
 
-const withId = (id: unknown) => (typeof id === "number" ? { id } : {});
-
 async function renderContainer(node: ElementNode, walk: Walk): Promise<Json> {
-  const { accentColor, spoiler, id } = node.props as { accentColor?: number; spoiler?: boolean; id?: number };
-  const json = walk.add({ type: 17, ...withId(id) } as Json);
-  json.components = await renderBlocks(await childrenOf(node), "Container", walk);
-  check((json.components as Json[]).length > 0, "<Container> is empty");
-  if (accentColor !== undefined) json.accent_color = accentColor;
-  if (spoiler !== undefined) json.spoiler = spoiler;
-  return json;
+  const container = walk.add(17, node);
+  const { accentColor } = node.props;
+  checkWhole(node.tag, "accentColor", accentColor, 0xffffff);
+  if (accentColor !== undefined) container.accent_color = accentColor;
+  const components = (container.components = await renderBlocks(await childrenOf(node), "Container", walk));
+  check(components.length > 0, "<Container> is empty");
+  return container;
 }
 
 async function renderSection(node: ElementNode, walk: Walk): Promise<Json> {
-  const json = walk.add({ type: 9, ...withId(node.props.id) } as Json);
-  const texts: Json[] = [];
-  let text: string | undefined;
-  const flush = () => {
-    if (text !== undefined && text.trim() !== "") texts.push(textDisplay(text, walk));
-    text = undefined;
-  };
-  for (const child of await childrenOf(node)) {
-    if (typeof child === "string" || child.tag === "br") {
-      text = (text ?? "") + (typeof child === "string" ? child : "\n");
-      continue;
-    }
-    flush();
-    if (child.tag === "Text") texts.push(await renderText(child, walk));
-    else if (child.tag === "Button" || child.tag === "Thumbnail") {
-      throw new RenderError(`${tag(child.tag)} goes in <Section accessory={..}>, not inside <Section>`);
-    } else throw misplaced(child, "Section");
-  }
-  flush();
-  check(texts.length >= 1 && texts.length <= LIMITS.sectionTexts, `<Section> needs 1-${LIMITS.sectionTexts} blocks of text, it has ${texts.length}`);
-  json.components = texts;
+  const section = walk.add(9, node);
+  const components = (section.components = await renderChildren(await childrenOf(node), walk, (child) => {
+    if (child.tag === "Text") return renderText(child, walk);
+    if (ACCESSORY.includes(child.tag)) throw new RenderError(`${tag(child.tag)} goes in <Section accessory={..}>, not inside <Section>`);
+    throw misplaced(child, node.tag);
+  }));
+  checkCount(node.tag, "blocks of text", components.length, LIMITS.sectionTexts);
 
-  const accessory = await flatten(node.props.accessory as Child);
+  const accessory = await flatten(node.props.accessory as Child, node.tag);
   const [only] = accessory;
   check(accessory.length === 1 && typeof only === "object", "<Section> needs exactly one accessory: a <Button> or <Thumbnail>");
   const acc = only as ElementNode;
-  if (acc.tag === "Button") json.accessory = await renderButton(acc, walk);
-  else if (acc.tag === "Thumbnail") json.accessory = renderThumbnail(acc, walk);
-  else throw new RenderError(`${tag(acc.tag)} cannot be a <Section> accessory; use a <Button> or <Thumbnail>`);
-  return json;
+  check(ACCESSORY.includes(acc.tag), `${tag(acc.tag)} cannot be a <Section> accessory; use a <Button> or <Thumbnail>`);
+  section.accessory = await (acc.tag === "Button" ? renderButton : renderThumbnail)(acc, walk);
+  return section;
 }
 
 async function renderRow(node: ElementNode, walk: Walk): Promise<Json> {
-  const json = walk.add({ type: 1, ...withId(node.props.id) } as Json);
-  const children = await childrenOf(node);
-  const nodes: ElementNode[] = [];
-  for (const child of children) {
-    if (typeof child === "string") {
-      if (child.trim() === "") continue;
-      throw misplaced(child, "Row");
-    }
-    if (child.tag !== "Button" && !SELECTS.includes(child.tag)) throw misplaced(child, "Row");
-    nodes.push(child);
-  }
-  check(nodes.length > 0, "<Row> is empty");
-  const selects = nodes.filter((n) => n.tag !== "Button");
-  if (selects.length > 0) {
-    check(nodes.length === 1, `A <Row> holds up to ${LIMITS.rowButtons} <Button>s or one select, not ${nodes.map((n) => tag(n.tag)).join(" + ")}`);
-    json.components = [await renderSelect(selects[0]!, walk)];
+  const row = walk.add(1, node);
+  const nodes = await tagsOf(node, ["Button", ...SELECTS]);
+  const select = nodes.find((n) => n.tag !== "Button");
+  if (select) {
+    check(nodes.length === 1, "A select must be alone in its <Row>");
+    row.components = [await renderSelect(select, walk)];
   } else {
-    check(nodes.length <= LIMITS.rowButtons, `A <Row> holds at most ${LIMITS.rowButtons} <Button>s, this one has ${nodes.length}`);
+    checkCount(node.tag, "<Button>s", nodes.length, LIMITS.rowButtons);
     // In order: the walk's counts and custom_id checks are shared state.
-    const buttons: Json[] = [];
+    const buttons: Json[] = (row.components = []);
     for (const n of nodes) buttons.push(await renderButton(n, walk));
-    json.components = buttons;
   }
-  return json;
+  return row;
 }
 
 const BUTTON_STYLES = { primary: 1, secondary: 2, success: 3, danger: 4 } as const;
 
 async function renderButton(node: ElementNode, walk: Walk): Promise<Json> {
-  const p = node.props as { style?: keyof typeof BUTTON_STYLES; customId?: string; url?: string; skuId?: string; label?: string; emoji?: Emoji; disabled?: boolean; id?: number };
+  const p = node.props as {
+    style?: keyof typeof BUTTON_STYLES;
+    customId?: string;
+    onClick?: unknown;
+    url?: string;
+    skuId?: string;
+    label?: string;
+    emoji?: Emoji;
+  };
   const label = p.label ?? ((await textOf(node)).trim() || undefined);
-  const json = walk.add({ type: 2, ...withId(p.id) } as Json);
+  const button = walk.add(2, node);
+  const acts = p.customId !== undefined || Boolean(p.onClick);
   if (p.skuId !== undefined) {
-    check(label === undefined && p.emoji === undefined && p.customId === undefined && p.url === undefined, "A premium <Button> (skuId) has no label, emoji, customId or url");
-    return Object.assign(json, { style: 6, sku_id: p.skuId }, p.disabled !== undefined && { disabled: p.disabled });
+    check(label === undefined && p.emoji === undefined && !acts && p.url === undefined, "A premium <Button> (skuId) has no label, emoji, customId, onClick or url");
+    must(SNOWFLAKE.test(p.skuId), node.tag, "skuId", "an id");
+    return Object.assign(button, { style: 6, sku_id: p.skuId });
   }
   check(label !== undefined || p.emoji !== undefined, "<Button> needs a label or an emoji");
-  checkText("Button", "label", label, LIMITS.buttonLabel);
+  checkText(node.tag, "label", label, LIMITS.buttonLabel);
   if (p.url !== undefined) {
-    check(p.customId === undefined, "A link <Button> (url) cannot have a customId");
+    check(!acts, "A link <Button> (url) cannot have a customId or onClick");
     check(p.style === undefined, "A link <Button> (url) takes no style");
-    checkText("Button", "url", p.url, LIMITS.url, 1);
-    Object.assign(json, { style: 5, url: p.url });
+    checkUrl(node.tag, "url", p.url, LIMITS.url);
+    Object.assign(button, { style: 5, url: p.url });
   } else {
-    Object.assign(json, { style: BUTTON_STYLES[p.style ?? "secondary"], custom_id: walk.customId(handlerId(node, "onClick", walk), "Button") });
+    Object.assign(button, { style: BUTTON_STYLES[p.style ?? "secondary"], custom_id: walk.customId(handlerId(node, "onClick", walk), node.tag) });
   }
-  if (label !== undefined) json.label = label;
-  if (p.emoji !== undefined) json.emoji = emoji(p.emoji);
-  if (p.disabled !== undefined) json.disabled = p.disabled;
-  return json;
+  if (label !== undefined) button.label = label;
+  if (p.emoji !== undefined) button.emoji = emoji(node.tag, p.emoji);
+  return button;
 }
 
-function emoji(value: Emoji): Json {
-  if (typeof value !== "string") return { ...value };
-  const custom = /^<(a?):([\w~]+):(\d+)>$/.exec(value);
-  return custom ? { id: custom[3], name: custom[2], ...(custom[1] && { animated: true }) } : { name: value };
+function emoji(owner: string, value: Emoji): Json {
+  const custom = typeof value === "string" && /^<(a?):([\w~]+):(\d+)>$/.exec(value);
+  const parts = custom ? { id: custom[3], name: custom[2], ...(custom[1] && { animated: true }) } : typeof value === "string" ? { name: value } : { ...value };
+  const { id, name = "" } = parts;
+  // An id alone is enough: Discord finds the emoji by it.
+  must(Boolean(id ? SNOWFLAKE.test(id) : name) && name.length <= LIMITS.emojiName, owner, "emoji", '"👍", "<:name:id>" or { id, name }');
+  return parts;
 }
 
 const SELECT_TYPES: Record<string, number> = { StringSelect: 3, UserSelect: 5, RoleSelect: 6, MentionableSelect: 7, ChannelSelect: 8 };
 const DEFAULT_TYPE: Record<string, string> = { UserSelect: "user", RoleSelect: "role", ChannelSelect: "channel" };
 
 async function renderSelect(node: ElementNode, walk: Walk): Promise<Json> {
-  const p = node.props as {
-    customId?: string;
-    placeholder?: string;
-    minValues?: number;
-    maxValues?: number;
-    disabled?: boolean;
-    required?: boolean;
-    defaultValues?: (string | { id: string; type: string })[];
-    channelTypes?: number[];
-    id?: number;
-  };
-  const json = walk.add({
-    type: SELECT_TYPES[node.tag],
-    ...withId(p.id),
-    custom_id: walk.customId(walk.modal ? inputName(node, walk) : handlerId(node, "onSelect", walk), node.tag),
-  } as Json);
-  if (!walk.modal) check(node.props.name === undefined, `${tag(node.tag)} name only applies in a <Modal>; in a message use onSelect`);
-  checkText(node.tag, "placeholder", p.placeholder, LIMITS.placeholder);
-  if (p.placeholder !== undefined) json.placeholder = p.placeholder;
-  if (walk.modal) check(p.disabled === undefined, `${tag(node.tag)} disabled only applies in messages`);
-  else check(p.required === undefined, `${tag(node.tag)} required only applies in modals`);
-  if (p.disabled !== undefined) json.disabled = p.disabled;
-  if (p.required !== undefined) json.required = p.required;
-
-  let count: number = LIMITS.selectOptions;
-  if (node.tag === "StringSelect") {
-    const options = await renderOptions(node, walk, LIMITS.selectOptions, true);
-    json.options = options;
-    count = options.length;
-  } else {
-    if (p.defaultValues) {
-      json.default_values = p.defaultValues.map((v) => (typeof v === "string" ? { id: v, type: DEFAULT_TYPE[node.tag] } : v));
-    }
-    if (p.channelTypes) json.channel_types = p.channelTypes;
+  const { tag: owner, props } = node;
+  const { defaultValues, channelTypes } = props as { defaultValues?: (string | { id: string; type: string })[]; channelTypes?: number[] };
+  const select = walk.add(SELECT_TYPES[owner]!, node);
+  select.custom_id = walk.customId(walk.modal ? inputName(node, walk) : handlerId(node, "onSelect", walk), owner);
+  for (const prop of walk.modal ? ["disabled"] : ["required", "name"]) {
+    check(props[prop] === undefined, `${tag(owner)} ${prop} only applies in ${walk.modal ? "messages" : "modals"}`);
   }
-  minMax(node.tag, json, p.minValues, p.maxValues, 0, Math.min(count, LIMITS.selectOptions));
-  return json;
+
+  if (owner === "StringSelect") {
+    const options = (select.options = await renderOptions(node, 1, LIMITS.selectOptions));
+    range(node, "Values", select, walk, options.length, 1);
+    return select;
+  }
+  const [min, max] = range(node, "Values", select, walk, LIMITS.selectOptions, 1);
+  if (defaultValues?.length) {
+    const defaults = defaultValues.map((v) => (typeof v === "string" ? { id: v, type: DEFAULT_TYPE[owner] } : v));
+    const ids = defaults.map((v) => v.id);
+    checkIds(owner, "defaultValues", ids, max);
+    check(ids.length >= min, `${tag(owner)} has fewer defaultValues than minValues`);
+    select.default_values = defaults;
+  }
+  if (channelTypes) select.channel_types = unique(channelTypes);
+  return select;
 }
 
-function minMax(owner: string, json: Json, min: number | undefined, max: number | undefined, floor: number, ceiling: number): void {
-  if (min !== undefined) {
-    check(Number.isInteger(min) && min >= floor && min <= ceiling, `${tag(owner)} minValues must be ${floor}-${ceiling}`);
-    json.min_values = min;
-  }
-  if (max !== undefined) {
-    check(Number.isInteger(max) && max >= 1 && max <= ceiling, `${tag(owner)} maxValues must be 1-${ceiling}`);
-    json.max_values = max;
-  }
-  if (min !== undefined && max !== undefined) check(min <= max, `${tag(owner)} minValues is greater than maxValues`);
-}
-
-/** `options={choices}` first, then `<Option>` children. */
-async function renderOptions(node: ElementNode, walk: Walk, max: number, withEmoji: boolean): Promise<Json[]> {
-  const out: Json[] = ((node.props.options as Choices<string> | undefined) ?? []).map(({ name, value }) => ({ label: name, value }));
-  for (const child of await childrenOf(node)) {
-    if (typeof child === "string") {
-      if (child.trim() === "") continue;
-      throw misplaced(child, node.tag);
-    }
-    if (child.tag !== "Option") throw misplaced(child, node.tag);
-    const p = child.props as { value?: string; label?: string; description?: string; emoji?: Emoji; default?: boolean };
-    const option: Json = { label: p.label ?? (await textOf(child)).trim(), value: p.value };
-    if (p.description !== undefined) option.description = p.description;
-    if (p.emoji !== undefined) {
-      check(withEmoji, `<Option> emoji only applies in selects, not in ${tag(node.tag)}`);
-      option.emoji = emoji(p.emoji);
-    }
-    if (p.default !== undefined) option.default = p.default;
-    out.push(option);
-  }
-  check(out.length >= 1 && out.length <= max, `${tag(node.tag)} needs 1-${max} options, it has ${out.length}`);
-  const values = new Set<unknown>();
-  for (const o of out) {
-    check(typeof o.value === "string", `<Option> in ${tag(node.tag)} needs a value`);
-    checkText("Option", "value", o.value as string, LIMITS.optionText, 1);
-    checkText("Option", "label", o.label as string, LIMITS.optionText, 1);
-    checkText("Option", "description", o.description as string | undefined, LIMITS.optionText);
-    check(!values.has(o.value), `${tag(node.tag)} has two options with value "${String(o.value)}"`);
-    values.add(o.value);
+/** Sends `min..` and `max..`, up to `ceiling`, and returns what they come to; `most` is Discord's maximum when none is set. */
+function range({ tag: owner, props }: ElementNode, what: "Values" | "Length", input: Json, walk: Walk, ceiling: number, most = ceiling): [min: number, max: number] {
+  const min = props[`min${what}`] as number | undefined;
+  const max = props[`max${what}`] as number | undefined;
+  const out: [number, number] = [min ?? (what === "Values" ? 1 : 0), max ?? most];
+  const ok = out.every(Number.isInteger) && out[0] >= 0 && out[0] <= out[1] && out[1] >= 1 && out[1] <= ceiling;
+  check(ok, `${tag(owner)} min${what} is ${out[0]} and max${what} ${out[1]}; they must be whole numbers up to ${ceiling}, min${what} no more than max${what}`);
+  const key = what.toLowerCase();
+  if (min !== undefined) input[`min_${key}`] = min;
+  if (max !== undefined) input[`max_${key}`] = max;
+  // A modal input is required unless it says otherwise, and Discord rejects a required one that takes nothing.
+  if (walk.modal && min === 0 && what === "Values") {
+    check(!input.required, `${tag(owner)} is required, so minValues cannot be 0`);
+    input.required = false;
   }
   return out;
 }
 
-function renderThumbnail(node: ElementNode, walk: Walk): Json {
-  const p = node.props as { src?: unknown; description?: string; spoiler?: boolean; id?: number };
-  checkText("Thumbnail", "description", p.description, LIMITS.mediaDescription);
-  return walk.add({
-    type: 11,
-    ...withId(p.id),
-    media: { url: walk.media(p.src, "Thumbnail") },
-    ...(p.description !== undefined && { description: p.description }),
-    ...(p.spoiler !== undefined && { spoiler: p.spoiler }),
-  });
+/** `options={choices}` first, then `<Option>` children. */
+async function renderOptions(node: ElementNode, min: number, max: number): Promise<Json[]> {
+  const out: Json[] = ((node.props.options as Choices<string> | undefined) ?? []).map(({ name, value }) => ({ label: name, value }));
+  for (const child of await tagsOf(node, ["Option"])) {
+    const p = child.props as { label?: string; emoji?: Emoji };
+    const option: Json = { label: p.label ?? (await textOf(child)).trim(), value: child.props.value, ...sent(child) };
+    if (p.emoji !== undefined) {
+      check(SELECTS.includes(node.tag), `<Option> emoji only applies in selects, not in ${tag(node.tag)}`);
+      option.emoji = emoji(child.tag, p.emoji);
+    }
+    out.push(option);
+  }
+  checkCount(node.tag, "options", out.length, max, min);
+  const values = new Set<unknown>();
+  for (const { label, value } of out as { label: string; value?: string }[]) {
+    checkText("Option", "value", value ?? "", LIMITS.optionText, 1);
+    checkText("Option", "label", label, LIMITS.optionText, 1);
+    check(!values.has(value), `${tag(node.tag)} has two options with value "${value!}"`);
+    values.add(value);
+  }
+  return out;
 }
 
+const mediaOf = (node: ElementNode, walk: Walk) => ({ url: walk.media(node.props.src, node.tag) });
+
+const renderThumbnail = (node: ElementNode, walk: Walk): Json => ({ ...walk.add(11, node), media: mediaOf(node, walk) });
+
 async function renderGallery(node: ElementNode, walk: Walk): Promise<Json> {
-  const items: Json[] = [];
-  for (const child of await childrenOf(node)) {
-    if (typeof child === "string" && child.trim() === "") continue;
-    if (typeof child === "string" || child.tag !== "Item") throw misplaced(child, "Gallery");
-    const p = child.props as { src?: unknown; description?: string; spoiler?: boolean };
-    checkText("Item", "description", p.description, LIMITS.mediaDescription);
-    items.push({
-      media: { url: walk.media(p.src, "Item") },
-      ...(p.description !== undefined && { description: p.description }),
-      ...(p.spoiler !== undefined && { spoiler: p.spoiler }),
-    });
-  }
-  check(items.length >= 1 && items.length <= LIMITS.galleryItems, `<Gallery> needs 1-${LIMITS.galleryItems} <Item>s, it has ${items.length}`);
-  return walk.add({ type: 12, ...withId(node.props.id), items });
+  const items = (await tagsOf(node, ["Item"])).map((item) => ({ ...sent(item), media: mediaOf(item, walk) }));
+  checkCount(node.tag, "<Item>s", items.length, LIMITS.galleryItems);
+  return { ...walk.add(12, node), items };
 }
 
 function renderSeparator(node: ElementNode, walk: Walk): Json {
-  const { divider, spacing, id } = node.props as { divider?: boolean; spacing?: "small" | "large"; id?: number };
-  return walk.add({
-    type: 14,
-    ...withId(id),
-    ...(divider !== undefined && { divider }),
-    ...(spacing !== undefined && { spacing: spacing === "large" ? 2 : 1 }),
-  });
+  const { spacing } = node.props;
+  return { ...walk.add(14, node), ...(spacing !== undefined && { spacing: spacing === "large" ? 2 : 1 }) };
 }
 
 function renderFile(node: ElementNode, walk: Walk): Json {
-  const { src, spoiler, id } = node.props as { src?: unknown; spoiler?: boolean; id?: number };
+  const { src } = node.props;
   check(isUpload(src) || (typeof src === "string" && src.startsWith("attachment://")), "<File> src must be an Upload or attachment://<name>");
-  return walk.add({ type: 13, ...withId(id), file: { url: walk.media(src, "File") }, ...(spoiler !== undefined && { spoiler }) });
+  return { ...walk.add(13, node), file: mediaOf(node, walk) };
 }
 
 function allowedMentions(a: AllowedMentions): Json {
-  return {
-    parse: a.parse ?? [],
-    ...(a.users && { users: a.users }),
-    ...(a.roles && { roles: a.roles }),
-    ...(a.repliedUser !== undefined && { replied_user: a.repliedUser }),
-  };
+  const out: Json = { parse: a.parse ?? [] };
+  if (a.repliedUser !== undefined) out.replied_user = a.repliedUser;
+  for (const kind of ["users", "roles"] as const) {
+    const ids = a[kind] && unique(a[kind]);
+    if (!ids) continue;
+    out[kind] = ids;
+    checkIds("Message", `allowedMentions ${kind}`, ids, LIMITS.mentions);
+    check(ids.length === 0 || !a.parse?.includes(kind), `<Message> allowedMentions takes ${kind} or parse: ["${kind}"], not both`);
+  }
+  return out;
 }
 
 // ---- Modals --------------------------------------------------------------------------------
@@ -506,107 +518,75 @@ function allowedMentions(a: AllowedMentions): Json {
 async function renderModal(node: ElementNode, route: string | undefined): Promise<ModalData> {
   const walk = new Walk(true, route);
   const p = node.props as { title?: string; customId?: string; form?: unknown; values?: unknown };
-  check(typeof p.title === "string", "<Modal> needs a title");
   const form = (p.form as Record<symbol, unknown> | undefined)?.[FORM] as ((values: Record<string, unknown>) => ElementNode[]) | undefined;
   check(p.form === undefined || typeof form === "function", "<Modal> form must be made with form({ .. })");
   check(p.values === undefined || p.form !== undefined, "<Modal> values prefill a form; there is no form");
-  checkText("Modal", "title", p.title, LIMITS.modalTitle, 1);
+  checkText("Modal", "title", p.title ?? "", LIMITS.modalTitle, 1);
   const customId = walk.customId(handlerId(node, "onSubmit", walk), "Modal", false);
 
-  const components: Json[] = [];
-  let text: string | undefined;
-  const flush = () => {
-    if (text !== undefined && text.trim() !== "") components.push(textDisplay(text, walk));
-    text = undefined;
-  };
-  for (const child of await childrenOf(node)) {
-    if (typeof child === "string" || child.tag === "br") {
-      text = (text ?? "") + (typeof child === "string" ? child : "\n");
-      continue;
-    }
-    flush();
-    if (child.tag === "Text") components.push(await renderText(child, walk));
-    else if (child.tag === "Label" && form) throw new RenderError("<Label> cannot go next to <Modal form={..}>: add it to the Form as a Field");
-    else if (child.tag === "Label") components.push(await renderLabel(child, walk));
-    else if (INPUTS.includes(child.tag)) throw new RenderError(`${tag(child.tag)} goes inside a <Label> in a <Modal>`);
-    else throw misplaced(child, "Modal");
-  }
-  flush();
+  const components = await renderChildren(await childrenOf(node), walk, (child) => {
+    if (child.tag === "Text") return renderText(child, walk);
+    check(child.tag !== "Label" || !form, "<Label> cannot go next to <Modal form={..}>: add it to the Form as a Field");
+    if (child.tag === "Label") return renderLabel(child, walk);
+    if (INPUTS.includes(child.tag)) throw new RenderError(`${tag(child.tag)} goes inside a <Label> in a <Modal>`);
+    throw misplaced(child, node.tag);
+  });
   if (form) {
     walk.inForm = true;
     for (const label of form((p.values ?? {}) as Record<string, unknown>)) components.push(await renderLabel(label, walk));
   }
-  check(components.length >= 1 && components.length <= LIMITS.modalComponents, `A <Modal> holds 1-${LIMITS.modalComponents} <Label>s and <Text>s, it has ${components.length}`);
+  checkCount(node.tag, "<Label>s and <Text>s", components.length, LIMITS.modalComponents);
+  walk.checkTextLength();
   return { custom_id: customId, title: p.title!, components } as unknown as ModalData;
 }
 
 async function renderLabel(node: ElementNode, walk: Walk): Promise<Json> {
-  const p = node.props as { text?: string; description?: string; id?: number };
-  check(typeof p.text === "string", "<Label> needs text");
-  checkText("Label", "text", p.text, LIMITS.labelText, 1);
-  checkText("Label", "description", p.description, LIMITS.labelDescription);
-  const inputs: ElementNode[] = [];
-  for (const child of await childrenOf(node)) {
-    if (typeof child === "string") {
-      if (child.trim() === "") continue;
-      throw new RenderError("text cannot go inside <Label>; use its text and description props");
-    }
-    if (!INPUTS.includes(child.tag)) throw misplaced(child, "Label");
-    inputs.push(child);
-  }
-  check(inputs.length === 1, `<Label> holds exactly one input, "${p.text}" has ${inputs.length}`);
-  return walk.add({
-    type: 18,
-    ...withId(p.id),
-    label: p.text,
-    ...(p.description !== undefined && { description: p.description }),
-    component: await renderInput(inputs[0]!, walk),
-  });
+  const { text: label } = node.props as { text?: string };
+  checkText(node.tag, "text", label ?? "", LIMITS.labelText, 1);
+  const inputs = await tagsOf(node, INPUTS);
+  check(inputs.length === 1, `<Label> holds exactly one input, "${label!}" has ${inputs.length}`);
+  return { ...walk.add(18, node), label, component: await renderInput(inputs[0]!, walk) };
 }
 
+const INPUT_TYPES: Record<string, number> = { TextInput: 4, FileUpload: 19, RadioGroup: 21, CheckboxGroup: 22, Checkbox: 23 };
+
 async function renderInput(node: ElementNode, walk: Walk): Promise<Json> {
-  if (SELECTS.includes(node.tag)) return renderSelect(node, walk);
-  const p = node.props as Record<string, unknown> & { required?: boolean; id?: number };
-  const json = walk.add({ ...withId(p.id), custom_id: walk.customId(inputName(node, walk), node.tag) } as Json);
-  if (p.required !== undefined) json.required = p.required;
-  switch (node.tag) {
+  const { tag: owner, props } = node;
+  if (SELECTS.includes(owner)) return renderSelect(node, walk);
+  const input = walk.add(INPUT_TYPES[owner]!, node);
+  input.custom_id = walk.customId(inputName(node, walk), owner);
+  switch (owner) {
     case "TextInput": {
-      const { paragraph, minLength, maxLength, placeholder, value } = p as { paragraph?: boolean; minLength?: number; maxLength?: number; placeholder?: string; value?: string };
-      Object.assign(json, { type: 4, style: paragraph ? 2 : 1 });
-      if (minLength !== undefined) {
-        check(minLength >= 0 && minLength <= LIMITS.inputLength, `<TextInput> minLength must be 0-${LIMITS.inputLength}`);
-        json.min_length = minLength;
-      }
-      if (maxLength !== undefined) {
-        check(maxLength >= 1 && maxLength <= LIMITS.inputLength, `<TextInput> maxLength must be 1-${LIMITS.inputLength}`);
-        json.max_length = maxLength;
-      }
-      if (minLength !== undefined && maxLength !== undefined) check(minLength <= maxLength, "<TextInput> minLength is greater than maxLength");
-      checkText("TextInput", "placeholder", placeholder, LIMITS.inputPlaceholder);
-      checkText("TextInput", "value", value, maxLength ?? LIMITS.inputLength);
-      if (placeholder !== undefined) json.placeholder = placeholder;
-      if (value !== undefined) json.value = value;
-      return json;
+      const [, max] = range(node, "Length", input, walk, LIMITS.inputLength);
+      checkText(owner, "value", props.value as string | undefined, max);
+      if (props.value !== undefined) input.value = props.value;
+      input.style = props.paragraph ? 2 : 1;
+      break;
     }
     case "RadioGroup":
-      return Object.assign(json, { type: 21, options: await renderOptions(node, walk, LIMITS.groupOptions, false) });
+      input.options = await renderOptions(node, 2, LIMITS.groupOptions);
+      break;
     case "CheckboxGroup": {
-      const options = await renderOptions(node, walk, LIMITS.groupOptions, false);
-      Object.assign(json, { type: 22, options });
-      minMax("CheckboxGroup", json, p.minValues as number | undefined, p.maxValues as number | undefined, 0, options.length);
-      return json;
+      const options = (input.options = await renderOptions(node, 1, LIMITS.groupOptions));
+      range(node, "Values", input, walk, options.length);
+      break;
     }
     case "Checkbox":
-      check(p.required === undefined, "<Checkbox> is never required");
-      return Object.assign(json, { type: 23 }, p.default !== undefined && { default: p.default });
+      check(props.required === undefined, "<Checkbox> is never required");
+      break;
     case "FileUpload": {
-      Object.assign(json, { type: 19 });
-      minMax("FileUpload", json, p.minValues as number | undefined, p.maxValues as number | undefined, 0, 10);
-      if (p.fileTypes !== undefined) json.file_types = p.fileTypes;
-      return json;
+      const types = props.fileTypes as string[] | undefined;
+      if (types) input.file_types = unique(types);
+      must(
+        !types || (types.length <= LIMITS.fileTypes && types.every((t) => FILE_TYPE.test(t))),
+        owner,
+        "fileTypes",
+        `up to ${LIMITS.fileTypes} of image, video, audio and extensions (.pdf)`,
+      );
+      range(node, "Values", input, walk, LIMITS.files, 1);
     }
   }
-  throw misplaced(node, "Label");
+  return input;
 }
 
 /** `customId`, or the handler prop that stands for it (`onClick`, `onSelect`, `onSubmit`), marked with the Owning Route. */
@@ -618,7 +598,9 @@ function handlerId(node: ElementNode, prop: string, walk: Walk): unknown {
     if (handler === undefined) throw uncompiledHandler(`<${node.tag} ${prop}>`);
   }
   if (customId !== undefined && handler !== undefined) throw new RenderError(`${tag(node.tag)} takes customId or ${prop}, not both`);
-  return typeof handler === "string" ? withRoute(handler, walk.route) : customId;
+  if (typeof handler === "string") return withRoute(handler, walk.route);
+  check(customId !== undefined, `${tag(node.tag)} has no action: give it ${prop}${node.tag === "Button" ? ", url, skuId" : ""} or customId`);
+  return customId;
 }
 
 /** A modal input's `name`: its `custom_id`, and its key in the submit handler's values. */

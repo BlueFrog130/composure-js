@@ -35,7 +35,7 @@ export function isUpload(value: unknown): value is Upload {
 export type Emoji = string | { id?: string; name?: string; animated?: boolean };
 
 interface Base {
-  /** Optional numeric identifier, unique within the message; Discord assigns one if unset. */
+  /** Optional numeric identifier, unique within the message or modal; Discord assigns one if unset. */
   id?: number;
 }
 
@@ -135,13 +135,13 @@ export function Row(props: RowProps): JSX.Element {
 
 // ---- Media ---------------------------------------------------------------------------------
 
-/** An image or file: a URL, `attachment://<name>`, or an {@link Upload} sent with the message. */
+/** An image or file: a full URL (max 2048 characters), `attachment://<name>`, or an {@link Upload} sent with the message. */
 export type Media = string | Upload;
 
 export interface ThumbnailProps extends Base {
   /** Required. The image. */
   src: Media;
-  /** Alt text; max 1024 characters. */
+  /** Alt text; 1-1024 characters. */
   description?: string;
   spoiler?: boolean;
 }
@@ -164,7 +164,7 @@ export function Gallery(props: GalleryProps): JSX.Element {
 export interface ItemProps {
   /** Required. The image or video. */
   src: Media;
-  /** Alt text; max 1024 characters. */
+  /** Alt text; 1-1024 characters. */
   description?: string;
   spoiler?: boolean;
 }
@@ -198,9 +198,9 @@ export interface ButtonProps extends Base {
    * component's props and locals travel in the `custom_id` (ADR 0015). Instead of `customId`.
    */
   onClick?: ClickHandler | HandlerRef;
-  /** A link button opening this URL (max 512 characters); no `customId`. */
+  /** A link button opening this full URL (max 512 characters); no `customId` or `onClick`. */
   url?: string;
-  /** A premium button offering this SKU; no label, emoji or `customId`. */
+  /** A premium button offering this SKU; no label, emoji, `customId` or `onClick`. */
   skuId?: string;
   /** The label, instead of children; max 80 characters. */
   label?: string;
@@ -225,7 +225,7 @@ interface SelectBase<V extends string = string> extends Base {
   name?: string;
   /** Shown while nothing is selected; max 150 characters. */
   placeholder?: string;
-  /** Fewest selections, 0-25. Default 1. */
+  /** Fewest selections, 0-25, at most `maxValues`. Default 1. In a modal, 0 makes the select optional. */
   minValues?: number;
   /** Most selections, 1-25. Default 1. */
   maxValues?: number;
@@ -267,7 +267,7 @@ export function Option(props: OptionProps): JSX.Element {
 }
 
 export interface EntitySelectProps extends SelectBase {
-  /** Ids preselected. */
+  /** Ids preselected: as many as `minValues` and `maxValues` allow. */
   defaultValues?: string[];
 }
 
@@ -282,7 +282,7 @@ export function RoleSelect(props: EntitySelectProps): JSX.Element {
 }
 
 export interface MentionableSelectProps extends SelectBase {
-  /** Preselected users and roles. */
+  /** Preselected users and roles: as many as `minValues` and `maxValues` allow. */
   defaultValues?: { id: string; type: "user" | "role" }[];
 }
 
@@ -326,7 +326,7 @@ export function Modal<V = Record<string, any>, P = Partial<V>>(props: ModalProps
 export interface LabelProps extends Base {
   /** Required. The field's title; max 45 characters. */
   text: string;
-  /** Under the title; max 100 characters. */
+  /** Under the title; 1-100 characters. */
   description?: string;
   /** Exactly one input. */
   children?: Child;
@@ -366,7 +366,7 @@ export interface RadioGroupProps extends Base {
   options?: Choices<string>;
   /** Default true. */
   required?: boolean;
-  /** `<Option>`s. */
+  /** `<Option>`s; 2-10 in all. */
   children?: Child;
 }
 
@@ -379,9 +379,9 @@ export interface CheckboxGroupProps extends Base {
   /** Required. The key of this input's value in `onSubmit`. */
   name: string;
   options?: Choices<string>;
-  /** 0-10. */
+  /** 0-10. Default 1; 0 makes the group optional. */
   minValues?: number;
-  /** 1-10. */
+  /** 1-10. Default: the number of options. */
   maxValues?: number;
   /** Default true. */
   required?: boolean;
@@ -408,9 +408,9 @@ export function Checkbox(props: CheckboxProps): JSX.Element {
 export interface FileUploadProps extends Base {
   /** Required. The key of this input's value in `onSubmit`. */
   name: string;
-  /** 0-10. */
+  /** 0-10. Default 1; 0 makes the upload optional. */
   minValues?: number;
-  /** 1-10. */
+  /** 1-10. Default 1. */
   maxValues?: number;
   /** Up to 10 of `"image"`, `"video"`, `"audio"`, or extensions like `".pdf"`. */
   fileTypes?: string[];

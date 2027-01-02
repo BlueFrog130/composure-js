@@ -168,7 +168,7 @@ function suggestions<E extends Env>(c: Context<E>, results: readonly (Choice | s
       c.log.warn({ msg: "Autocomplete Choice dropped: names and values need 1-100 characters", name: name.slice(0, 40) });
       continue;
     }
-    out.push({ name: name.length > LIMITS.optionText ? `${name.slice(0, LIMITS.optionText - 1)}…` : name, value });
+    out.push({ name: name.length > LIMITS.optionText ? `${name.slice(0, LIMITS.optionText - 1).replace(/[\uD800-\uDBFF]$/, "")}…` : name, value });
   }
   return out;
 }

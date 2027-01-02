@@ -165,7 +165,7 @@ const moderation = new App()
 export const app = new App().command(ping).route(moderation)
 ```
 
-Apps nest with `.route(..)`, so a module can own its Commands and the root lists the module. Discord's rules are checked when a Command is defined. These include lowercase names, length limits, at most 25 Options, and choices and autocomplete not used together. Rules across the whole tree, such as a Command listed twice, are checked when the App is first built. Put `app.check()` in a test to catch both before deploying.
+Apps nest with `.route(..)`, so a module can own its Commands and the root lists the module. Discord's rules are checked when a Command is defined. These include lowercase names, length limits, at most 25 Options, unique Choice names, number limits that fit the Option's type, and choices and autocomplete not used together. Rules across the whole tree, such as a Command listed twice, are checked when the App is first built. Put `app.check()` in a test to catch both before deploying. What only shows across everything sent to one place is checked by [Sync](./deploying#sync) before it sends anything: at most 8,000 characters per Command (names, descriptions and string Choice values, each at its longest translation), 100 chat input Commands, and 15 user and 15 message Commands.
 
 ## Typing `c.env` and `c.data`
 

@@ -4,8 +4,9 @@
 // (oxc's in @composurejs/vite, ESLint's or oxlint's in @composurejs/eslint-plugin), and the modules it
 // imports function components from through the caller's `load` (ADR 0032).
 
-export const SELECTS: readonly string[] = ["StringSelect", "UserSelect", "RoleSelect", "MentionableSelect", "ChannelSelect"];
-export const INPUTS: readonly string[] = [...SELECTS, "TextInput", "RadioGroup", "CheckboxGroup", "Checkbox", "FileUpload"];
+import { ACCESSORY, INPUTS, SELECTS } from "./tags.ts";
+
+export { ACCESSORY, INPUTS, SELECTS };
 
 /**
  * Every built-in tag (the PascalCase exports of `composurejs/components`). Like the table below, marked
@@ -57,9 +58,6 @@ export const PLACEMENT: Readonly<Record<string, Placement>> = {
   Modal: { children: [TEXT, "Text", "Label"], hints: /* @__PURE__ */ Object.fromEntries(/* @__PURE__ */ INPUTS.map((t) => [t, "goes inside a <Label> in a <Modal>"])) },
   Label: { children: INPUTS, hints: { [TEXT]: "cannot go inside <Label>; use its text and description props" } },
 };
-
-/** What `<Section accessory={..}>` takes. */
-export const ACCESSORY: readonly string[] = ["Button", "Thumbnail"];
 
 const ROOTS = new Set(["Message", "Modal"]);
 

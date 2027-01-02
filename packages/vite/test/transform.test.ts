@@ -22,6 +22,43 @@ export const Counter = ({ count, owner }: { count: number; owner: string }) => (
 )
 `;
 
+/** The Form each `onSubmit` is checked against, in the order the handlers are written. */
+const formsIn = (body: string) =>
+  [
+    ...run(`
+      import { form, Modal, named } from "composurejs"
+      import { forms } from "./forms.ts"
+      const feedback = form({})
+      const answer = (c) => c.reply("x")
+      ${body}
+    `)!.matchAll(/^const __composure_h\d+ = .*?"src\/counter\.tsx: [^"]*"(?:, \(\) => ([\w.]+))?\);$/gm),
+  ].map((m) => m[1]);
+
+describe("the Form of an onSubmit", () => {
+  test("is passed to its handler when it is named at module scope", () => {
+    expect(formsIn(`const A = () => <Modal form={feedback} onSubmit={(c) => c.reply("x")} />`)).toEqual(["feedback"]);
+    expect(formsIn(`const A = ({ id }) => <Modal onSubmit={named("a", (c) => c.reply(id))} form={forms.edit} />`)).toEqual(["forms.edit"]);
+    expect(formsIn(`const A = () => <Modal form={feedback} onSubmit={answer} />`)).toEqual(["feedback"]);
+    expect(formsIn(`const A = ({ id }) => { const go = (c) => c.reply(id); return <Modal form={feedback} onSubmit={go} /> }`)).toEqual(["feedback"]);
+  });
+
+  test("is left out when it is made where the modal renders, or unclear", () => {
+    expect(formsIn(`const A = () => <Modal onSubmit={(c) => c.reply("x")} />`)).toEqual([undefined]);
+    expect(formsIn(`const A = ({ pick }) => <Modal form={pick} onSubmit={(c) => c.reply("x")} />`)).toEqual([undefined]);
+    expect(formsIn(`const A = () => { const feedback = form({}); return <Modal form={feedback} onSubmit={(c) => c.reply("x")} /> }`)).toEqual([undefined]);
+    expect(formsIn(`const A = (props) => <Modal form={feedback} {...props} onSubmit={(c) => c.reply("x")} />`)).toEqual([undefined]);
+    expect(
+      formsIn(`const A = ({ b }) => { const go = (c) => c.reply("x"); return b ? <Modal form={feedback} onSubmit={go} /> : <Modal form={forms.edit} onSubmit={go} /> }`),
+    ).toEqual([undefined]);
+    expect(formsIn(`const A = ({ b }) => { const go = (c) => c.reply("x"); return b ? <Modal onSubmit={go} /> : <Modal form={feedback} onSubmit={go} /> }`)).toEqual([undefined]);
+  });
+
+  test("changes no id", () => {
+    const modal = (form: string) => idsIn(run(`import { Modal } from "composurejs"\nconst f = 1; const A = () => <Modal ${form} onSubmit={(c) => c.reply("x")} />`));
+    expect(modal("form={f}")).toEqual(modal(""));
+  });
+});
+
 describe("transformHandlers", () => {
   test("hoists inline handlers in any component, capturing props and loop variables", () => {
     const out = run(counter)!;

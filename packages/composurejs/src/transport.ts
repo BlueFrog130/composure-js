@@ -26,6 +26,7 @@ export function multipart(payload: { data?: object }, files: readonly Upload[]):
 }
 
 function toBlob(file: Upload): Blob {
-  const options = file.contentType ? { type: file.contentType } : {};
-  return file.data instanceof Blob ? file.data : new Blob([file.data as BlobPart], options);
+  // A Blob's own type stands unless the Upload names another.
+  if (file.data instanceof Blob && !file.contentType) return file.data;
+  return new Blob([file.data as BlobPart], file.contentType ? { type: file.contentType } : {});
 }

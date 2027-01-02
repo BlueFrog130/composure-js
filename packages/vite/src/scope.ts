@@ -127,6 +127,17 @@ export const isWrapper = ({ type }: Node): boolean =>
 
 export const unwrap = (expr: Node): Node => (isWrapper(expr) ? unwrap(expr.expression) : expr);
 
+/**
+ * The expressions a handler prop can take its value from: both branches of `?:`, the right side of
+ * `&&`, both sides of `||` and `??`, through parentheses and type assertions.
+ */
+export function handlerLeaves(expr: Node): Node[] {
+  if (isWrapper(expr)) return handlerLeaves(expr.expression);
+  if (expr.type === "ConditionalExpression") return [...handlerLeaves(expr.consequent), ...handlerLeaves(expr.alternate)];
+  if (expr.type === "LogicalExpression") return expr.operator === "&&" ? handlerLeaves(expr.right) : [...handlerLeaves(expr.left), ...handlerLeaves(expr.right)];
+  return [expr];
+}
+
 /** The function a local declaration holds as written (`const go = (c) => ..`, `function go() {}`), if any. */
 export function declaredFunction({ kind, node }: Declared): Node | undefined {
   if (kind === "function") return node;

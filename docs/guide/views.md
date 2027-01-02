@@ -247,6 +247,7 @@ export const review = command({
 - Each Field renders as a `<Label>` with its input, after any `<Text>` children; a `<Label>` of your own next to `form` is an error. A modal holds 5 in all.
 - `values` prefills Fields. Every Field is required unless `.optional()`, which makes its value `undefined` when left empty (an empty list for Fields that take several).
 - `field.integer` and `field.number` parse the text and check `min` / `max`. Bad input answers the user with what is wrong (`"Stars" must be at most 5.`) without calling `onSubmit`.
+- Define the Form at module scope, as here. Submitted values are then checked against it as your code has it now, which matters when a modal was opened before a deploy that changed the Form: for a choice you removed or a required Field you added, the user reads `"Mood" has changed since you opened this form. Open it again.` and `onSubmit` is not called. A Form made where the modal renders (to offer choices per user) is parsed but not checked, so check those values yourself.
 - `field.user`, `role`, `mentionable` and `channel` give the resolved users, roles and channels; `field.files` gives attachments.
 
 | Field | Value |

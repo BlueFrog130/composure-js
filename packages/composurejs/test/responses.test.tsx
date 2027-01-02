@@ -89,6 +89,24 @@ describe("files", () => {
     expect(new TextDecoder().decode(res.files[0]!.bytes)).toBe("a,b\n1,2");
   });
 
+  test("contentType names a Blob's type; without one the Blob's own stands", async () => {
+    const data = new Blob(["{}"], { type: "text/plain" });
+    const blobs = new App().command(
+      command({
+        name: "blobs",
+        description: "Blobs",
+        handler: () => (
+          <>
+            <File src={upload("a.json", data, { contentType: "application/json" })} />
+            <File src={upload("b.txt", data)} />
+          </>
+        ),
+      }),
+    );
+    const res = await answer(blobs, chatInput("blobs"), { transport: new MockTransport().reply(204) });
+    expect(res.files.map((f) => f.type)).toEqual(["application/json", "text/plain"]);
+  });
+
   test("if Discord rejects the callback, the HTTP response carries the error; the token is never logged", async () => {
     const { logger, entries } = recordingLogger();
     const transport = new MockTransport().reply(400, { message: "Invalid Form Body" });

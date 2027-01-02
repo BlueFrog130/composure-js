@@ -11,7 +11,8 @@ import { type Capture, captureLocals, type IsGlobal, isLate, isRuntimeGlobal } f
 import { HandlerTransformError } from "./errors.ts";
 import { fingerprint } from "./fingerprint.ts";
 import { type HandlerLock, LOCK_FILE } from "./lock.ts";
-import { type Declared, declaredFunction, findScope, isFunction, isWrapper, moduleNames, type Node, type Scope, unwrap, walk } from "./scope.ts";
+import { modalForms } from "./modal-forms.ts";
+import { type Declared, declaredFunction, findScope, handlerLeaves, isFunction, moduleNames, type Node, type Scope, unwrap, walk } from "./scope.ts";
 
 export { HandlerTransformError } from "./errors.ts";
 
@@ -397,6 +398,7 @@ function generatedId(file: string, { owner, ordinal, attr, captures }: Site, giv
 function emit(code: string, id: string, program: Node, sites: Site[], handlers: ShippedHandler[], blocked: (Local & { closure: Node; why: string })[]): Bundle {
   const s = new MagicString(code);
   const hoisted: MagicString[] = [];
+  const forms = modalForms(program);
   const edits = blocked.map((site) => ({ at: site.closure.start, apply: () => tag(s, site, "__composure_unhoistable", JSON.stringify(site.why)) }));
   sites.forEach((site, i) => {
     const { start, end } = site.kind === "named" ? site.call : site.closure;
@@ -404,7 +406,7 @@ function emit(code: string, id: string, program: Node, sites: Site[], handlers: 
     const values = `[${site.captures.map((c) => c.value).join(", ")}]`;
     const bound = `${ref}.bind(${values})`;
     const apply = () => {
-      hoisted[i] = hoist(s, site, handlers[i]!, ref);
+      hoisted[i] = hoist(s, site, handlers[i]!, ref, forms.get(site.closure.start));
       if (site.kind === "local") tag(s, site, `${ref}.local`, `() => ${values}`);
       else if (site.kind === "reference") {
         const name: string = site.closure.name;
@@ -429,8 +431,8 @@ function emit(code: string, id: string, program: Node, sites: Site[], handlers: 
   return output;
 }
 
-/** The module-level `__handler(..)` of a site, around its code as it is in `s` now. */
-function hoist(s: MagicString, { closure, captures }: Site, { id, where }: ShippedHandler, ref: string): MagicString {
+/** The module-level `__handler(..)` of a site, around its code as it is in `s` now; `form` is what its submits are checked against. */
+function hoist(s: MagicString, { closure, captures }: Site, { id, where }: ShippedHandler, ref: string, form: string | undefined): MagicString {
   const roots = [...new Set(captures.map(({ path }) => path.split(".")[0]!))];
   // With its `?.`, so a click does not find a `user` where there was none.
   const paths = captures.map(({ path, value }) => (value === "undefined" ? path : value));
@@ -438,24 +440,13 @@ function hoist(s: MagicString, { closure, captures }: Site, { id, where }: Shipp
   return s
     .snip(closure.start, closure.end)
     .prepend(`const ${ref} = __composure_handler(${JSON.stringify(id)}, ${JSON.stringify(paths)}, (${params}) => (`)
-    .append(`), ${JSON.stringify(where)});\n`);
+    .append(`), ${JSON.stringify(where)}${form ? `, () => ${form}` : ""});\n`);
 }
 
 /** Calls `fn(theFunction, arg)`, which returns it, on a function that stays: around it, or for a declaration at the top of its block. */
 function tag(s: MagicString, { closure, declared }: Local & { closure: Node }, fn: string, arg: string): void {
   if (declared) for (const at of declared.tops) s.appendLeft(at, ` ${fn}(${declared.name}, ${arg});`);
   else s.prependRight(closure.start, `${fn}(`).appendLeft(closure.end, `, ${arg})`);
-}
-
-/**
- * The expressions a handler prop can take its value from: both branches of `?:`, the right side of
- * `&&`, both sides of `||` and `??`, through parentheses and type assertions.
- */
-function handlerLeaves(expr: Node): Node[] {
-  if (isWrapper(expr)) return handlerLeaves(expr.expression);
-  if (expr.type === "ConditionalExpression") return [...handlerLeaves(expr.consequent), ...handlerLeaves(expr.alternate)];
-  if (expr.type === "LogicalExpression") return expr.operator === "&&" ? handlerLeaves(expr.right) : [...handlerLeaves(expr.left), ...handlerLeaves(expr.right)];
-  return [expr];
 }
 
 /** `Counter`, `cookie.handler`, `Shop.render`: the named declarations around a handler. */

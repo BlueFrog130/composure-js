@@ -292,7 +292,7 @@ describe("component JSON", () => {
       </Modal>,
     ).catch((e: unknown) => e);
     // 6 components: one over the limit of 5.
-    expect(rendered).toEqual(new RenderError("A <Modal> holds 1-5 <Label>s and <Text>s, it has 6"));
+    expect(rendered).toEqual(new RenderError("A <Modal> holds 1-5 <Label>s and <Text>s, this one has 6"));
 
     const ok = await render(
       <Modal title="Report" customId="report">
@@ -340,6 +340,7 @@ describe("component JSON", () => {
             label: "Areas",
             component: {
               type: 22,
+              required: false,
               custom_id: "areas",
               options: [
                 { label: "UI", value: "ui" },
@@ -394,7 +395,7 @@ describe("placement errors name parent and child", () => {
         <Text>3</Text>
         <Text>4</Text>
       </Section>,
-      "<Section> needs 1-3 blocks of text, it has 4",
+      "A <Section> holds 1-3 blocks of text, this one has 4",
     ],
     [
       "select with buttons",
@@ -402,7 +403,7 @@ describe("placement errors name parent and child", () => {
         <Button customId="a">a</Button>
         <UserSelect customId="u" />
       </Row>,
-      "A <Row> holds up to 5 <Button>s or one select, not <Button> + <UserSelect>",
+      "A select must be alone in its <Row>",
     ],
     [
       "6 buttons",
@@ -411,7 +412,7 @@ describe("placement errors name parent and child", () => {
           <Button customId={`b${i}`}>{i}</Button>
         ))}
       </Row>,
-      "A <Row> holds at most 5 <Button>s, this one has 6",
+      "A <Row> holds 1-5 <Button>s, this one has 6",
     ],
     [
       "Message nested",
@@ -522,7 +523,7 @@ describe("Limits are checked before Discord sees the message", () => {
       <Row>
         <Button>x</Button>
       </Row>,
-      "<Button> needs a customId",
+      "<Button> has no action: give it onClick, url, skuId or customId",
     ],
     [
       "button without label",
@@ -549,7 +550,7 @@ describe("Limits are checked before Discord sees the message", () => {
           ))}
         </StringSelect>
       </Row>,
-      "<StringSelect> needs 1-25 options, it has 26",
+      "A <StringSelect> holds 1-25 options, this one has 26",
     ],
     [
       "duplicate option value",
@@ -568,7 +569,7 @@ describe("Limits are checked before Discord sees the message", () => {
           <Option value="a">A</Option>
         </StringSelect>
       </Row>,
-      "<StringSelect> maxValues must be 1-1",
+      "<StringSelect> minValues is 1 and maxValues 3; they must be whole numbers up to 1",
     ],
     [
       "11 gallery items",
@@ -577,7 +578,7 @@ describe("Limits are checked before Discord sees the message", () => {
           <Item src={`https://x.test/${i}`} />
         ))}
       </Gallery>,
-      "<Gallery> needs 1-10 <Item>s, it has 11",
+      "A <Gallery> holds 1-10 <Item>s, this one has 11",
     ],
     ["upload name", <File src={upload("my file.txt", "x")} />, 'Upload name "my file.txt" in <File> may only use letters'],
     [
@@ -612,9 +613,108 @@ describe("Limits are checked before Discord sees the message", () => {
           <TextInput name="a" maxLength={4001} />
         </Label>
       </Modal>,
-      "<TextInput> maxLength must be 1-4000",
+      "<TextInput> minLength is 0 and maxLength 4001; they must be whole numbers up to 4000",
     ],
   ])("%s", async (_, view, message) => {
     await fails(view, message);
+  });
+});
+
+describe("values Discord refuses", () => {
+  const input = (node: JSX.Element) => (
+    <Modal title="t" customId="m">
+      <Label text="L">{node}</Label>
+    </Modal>
+  );
+  const row = (node: JSX.Element) => <Row>{node}</Row>;
+  const Two = defineChoices({ a: "A", b: "B" });
+
+  test.each([
+    ["color", <Container accentColor={0x1000000}>x</Container>, "<Container> accentColor must be a whole number, 0-16777215"],
+    ["negative id", <Text id={-1}>x</Text>, "<Text> id must be a whole number, 0-2147483647"],
+    [
+      "repeated id",
+      <Container id={1}>
+        <Text id={1}>x</Text>
+      </Container>,
+      "id 1 is used twice in one message (<Container> and <Text>)",
+    ],
+    ["empty emoji", row(<Button customId="a" emoji={{}} />), '<Button> emoji must be "👍", "<:name:id>" or { id, name }'],
+    [
+      "emoji id",
+      row(
+        <StringSelect customId="a">
+          <Option value="a" label="a" emoji={{ id: "cookie", name: "cookie" }} />
+        </StringSelect>,
+      ),
+      "<Option> emoji must be",
+    ],
+    ["link without a scheme", row(<Button url="example.com/a">x</Button>), "<Button> url must be a full URL"],
+    ["relative image", <Gallery children={<Item src="/cat.png" />} />, "<Item> src must be a full URL"],
+    ["long image URL", <Gallery children={<Item src={`https://x.test/${"a".repeat(2048)}`} />} />, "<Item> src is 2063 characters; the limit is 2048"],
+    ["empty alt text", <Gallery children={<Item src="https://x.test/a" description="" />} />, "<Item> description must not be empty"],
+    ["long Upload alt text", <File src={upload("a.txt", "x", { description: "x".repeat(1025) })} />, "<File> Upload description is 1025 characters; the limit is 1024"],
+    ["link with onClick", row(<Button url="https://x.test" label="x" onClick={(c) => c.reply("x")} />), "A link <Button> (url) cannot have a customId or onClick"],
+    ["premium with onClick", row(<Button skuId="1" onClick={(c) => c.reply("x")} />), "A premium <Button> (skuId) has no label, emoji, customId, onClick or url"],
+    ["skuId", row(<Button skuId="gold" />), "<Button> skuId must be an id"],
+    [
+      "minValues above the default maxValues",
+      row(<StringSelect customId="s" options={Two} minValues={2} />),
+      "<StringSelect> minValues is 2 and maxValues 1; they must be whole numbers up to 2, minValues no more than maxValues",
+    ],
+    ["minValues above maxValues", row(<UserSelect customId="s" minValues={3} maxValues={2} />), "<UserSelect> minValues is 3 and maxValues 2"],
+    ["more defaults than maxValues", row(<UserSelect customId="s" defaultValues={["1", "2"]} />), "<UserSelect> defaultValues must be up to 1 ids"],
+    ["defaults that are not ids", row(<RoleSelect customId="s" defaultValues={["admin"]} />), "<RoleSelect> defaultValues must be up to 1 ids"],
+    ["select without an action", row(<UserSelect />), "<UserSelect> has no action: give it onSelect or customId"],
+    ["one radio option", input(<RadioGroup name="r" options={defineChoices({ a: "A" })} />), "A <RadioGroup> holds 2-10 options, this one has 1"],
+    ["file type", input(<FileUpload name="f" fileTypes={["pdf"]} />), "<FileUpload> fileTypes must be up to 10 of image, video, audio and extensions (.pdf)"],
+    ["required with minValues 0", input(<UserSelect name="u" required minValues={0} />), "<UserSelect> is required, so minValues cannot be 0"],
+    [
+      "empty Label description",
+      <Modal title="t" customId="m" children={<Label text="L" description="" children={<TextInput name="a" />} />} />,
+      "<Label> description must not be empty",
+    ],
+    [
+      "4000 characters of text in a modal",
+      <Modal title="t" customId="m">
+        <Text>{"x".repeat(2500)}</Text>
+        <Text>{"y".repeat(2500)}</Text>
+      </Modal>,
+      "A modal can hold at most 4000 characters of text, this View has 5000",
+    ],
+    ["mentions both ways", <Message allowedMentions={{ parse: ["users"], users: ["1"] }}>x</Message>, '<Message> allowedMentions takes users or parse: ["users"], not both'],
+    ["101 mentions", <Message allowedMentions={{ roles: Array.from({ length: 101 }, (_, i) => `${i}`) }}>x</Message>, "<Message> allowedMentions roles must be up to 100 ids"],
+    // An object is no Child for TypeScript; one typed any gets here.
+    ["an object as a child", <Text>{{ id: "1", username: "ada" } as never}</Text>, "<Text> cannot hold this object (id, username) as a child; render text or a tag"],
+    ["a function as a child", <Container>{(() => "x") as never}</Container>, "<Container> cannot hold this function () as a child"],
+  ])("%s", async (_, view, message) => {
+    await fails(view, message);
+  });
+
+  test("the same handler twice says how to tell them apart", async () => {
+    const Items = ({ items }: { items: string[] }) => (
+      <Row>
+        {items.map((item) => (
+          <Button label={item} onClick={(c) => c.reply("x")} />
+        ))}
+      </Row>
+    );
+    await fails(
+      <Items items={["a", "b"]} />,
+      /is used twice in one message \(<Button> and <Button>\)\. In a loop, each handler must read something that differs, such as `item\.id`/,
+    );
+  });
+
+  test("minValues 0 makes a modal input optional, and leaves a message's alone", async () => {
+    const modal = await render(input(<UserSelect name="u" minValues={0} />));
+    expect(modal.data.components).toMatchObject([{ component: { min_values: 0, required: false } }]);
+    expect(await components(row(<UserSelect customId="u" minValues={0} />))).toEqual([{ type: 1, components: [{ type: 5, custom_id: "u", min_values: 0 }] }]);
+  });
+
+  test("lists Discord wants without repeats lose theirs; an emoji needs no name", async () => {
+    const message = await render(<Message allowedMentions={{ users: ["1", "1"] }}>x</Message>);
+    expect(message.data).toMatchObject({ allowed_mentions: { parse: [], users: ["1"] } });
+    expect(await components(row(<ChannelSelect customId="c" channelTypes={[0, 0]} />))).toMatchObject([{ components: [{ channel_types: [0] }] }]);
+    expect(await components(row(<Button customId="a" emoji={{ id: "1" }} />))).toMatchObject([{ components: [{ emoji: { id: "1" } }] }]);
   });
 });

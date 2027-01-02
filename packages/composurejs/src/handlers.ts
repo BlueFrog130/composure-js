@@ -33,12 +33,17 @@ export type SubmitHandler<V = ModalValues> = Bivariant<[c: ModalContext<any>, va
  */
 export type ModalValues = Record<string, unknown>;
 
+/** Where a Form (forms.ts) keeps its check of submitted values: looked up, so bots without Forms do not bundle it. */
+export const SUBMITTED = Symbol("composurejs.form.submitted");
+
 interface Handler {
   readonly id: string;
   /** The paths read, in custom_id order: `item.id`, or `user?.name` where there may be no `user`. */
   readonly captures: readonly string[];
   readonly where: string;
   make(captures: Record<string, any>): (...args: any[]) => unknown;
+  /** The Form of the `<Modal>` an `onSubmit` is written in, when it is a module-level one. */
+  form?: (() => { [SUBMITTED]?(values: ModalValues): ModalValues } | undefined) | undefined;
 }
 
 const registry = new Map<string, Handler>();
@@ -49,13 +54,13 @@ const LOCAL = Symbol("composurejs.handler");
 const PLUGIN_HINT = "Inline Handlers are compiled by @composurejs/vite, which must be in the build (vite.config.ts: plugins: [composure()])";
 
 /** @internal The call @composurejs/vite writes for each Inline Handler. */
-export function __handler(id: string, captures: readonly string[], make: Handler["make"], where = id) {
+export function __handler(id: string, captures: readonly string[], make: Handler["make"], where = id, form?: Handler["form"]) {
   const existing = registry.get(id);
   // The same module evaluated again (HMR, tests) replaces its own handlers; another module may not.
   if (existing && existing.where.split(":")[0] !== where.split(":")[0]) {
     throw new RenderError(`Handler id "${id}" is used twice: in ${existing.where} and in ${where}`);
   }
-  registry.set(id, { id, captures, make, where });
+  registry.set(id, { id, captures, make, where, form });
   /** The `custom_id` carrying the captured values, checked for the 100-character limit at render. */
   const bind = (values: readonly unknown[]): HandlerRef => {
     const fields = values.map((value, i) => {
@@ -138,7 +143,11 @@ export async function dispatchHandler(c: Context<any, any>, customId: string): P
   }
   const interaction = c.interaction as APIMessageComponentInteraction | APIModalSubmitInteraction;
   const data = interaction.data as { values?: unknown; components?: unknown[]; resolved?: APIInteractionDataResolved };
-  const extra = interaction.type === 5 ? modalValues(data.components, data.resolved) : Array.isArray(data.values) ? data.values : [];
+  let extra: unknown = Array.isArray(data.values) ? data.values : [];
+  if (interaction.type === 5) {
+    const values = modalValues(data.components, data.resolved);
+    extra = handler.form?.()?.[SUBMITTED]?.(values) ?? values;
+  }
   return (await handler.make(captures)(c, extra)) as Output;
 }
 
@@ -208,9 +217,14 @@ function parseNumber(raw: unknown, whole: boolean, min: string | undefined, max:
   const value = Number(text);
   if (text === "" || !Number.isFinite(value) || (whole && !/^[+-]?\d+$/.test(text))) throw new UserError(`"${label}" must be ${whole ? "a whole number" : "a number"}.`);
   if (whole && !Number.isSafeInteger(value)) throw new UserError(`"${label}" is too large.`);
-  if (min && value < Number(min)) throw new UserError(`"${label}" must be at least ${min}.`);
-  if (max && value > Number(max)) throw new UserError(`"${label}" must be at most ${max}.`);
+  checkRange(label, value, min, max);
   return value;
+}
+
+/** A User Error naming the Field when its number is out of range; an empty limit is none. */
+export function checkRange(label: string, value: number, min: string | number = "", max: string | number = "", unit = ""): void {
+  if (min !== "" && value < Number(min)) throw new UserError(`"${label}" must be at least ${min}${unit}.`);
+  if (max !== "" && value > Number(max)) throw new UserError(`"${label}" must be at most ${max}${unit}.`);
 }
 
 /** A selected id as the entity Discord resolved it, by select type (5 user, 6 role, 7 mentionable, 8 channel). */

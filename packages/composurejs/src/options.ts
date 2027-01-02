@@ -100,7 +100,7 @@ export class OptionBuilder<T, R extends boolean = true> {
     return new OptionBuilder({ ...this.spec, required: false });
   }
 
-  /** Restricts the value to `choices` (at most 25). Not with `autocomplete`. */
+  /** Restricts the value to `choices` (at most 25, each name once). Not with `autocomplete`. */
   choices<const V extends T & (string | number)>(this: OptionBuilder<string, R> | OptionBuilder<number, R>, choices: Choices<V>): OptionBuilder<V, R> {
     if (this.spec.autocomplete) throw new AppConfigError("An Option cannot have both choices and autocomplete");
     return new OptionBuilder({ ...this.spec, choices });
@@ -159,24 +159,43 @@ export function checkLength(what: string, value: string, min: number, max: numbe
   }
 }
 
+/** Discord takes an integer Option's numbers as far as JSON carries them exactly, and any finite one for a number Option. */
+function checkNumber(at: string, type: number, value: unknown): void {
+  const whole = type === OptionType.Integer;
+  if (!(whole ? Number.isSafeInteger(value) : Number.isFinite(value)))
+    throw new AppConfigError(`${at} must be ${whole ? "a whole number within 2^53" : "a finite number"}, not ${typeof value} ${String(value)}`);
+}
+
 /** Checks Options against Discord's rules, naming the offending path. */
 export function checkOptions(path: string, options: Options): void {
   const entries = Object.entries(options);
   if (entries.length > 25) throw new AppConfigError(`${path}: at most 25 Options, it has ${entries.length}`);
   for (const [name, { spec }] of entries) {
     const at = `${path} option "${name}"`;
-    checkName(at, name);
+    checkName(`${path} option`, name);
     if (spec.choices) {
       if (spec.choices.length > 25) throw new AppConfigError(`${at}: at most 25 choices, it has ${spec.choices.length}`);
+      const names = new Set<string>();
       for (const choice of spec.choices) {
         checkLength(`${at} choice name`, choice.name, 1, 100);
-        if (typeof choice.value === "string") checkLength(`${at} choice value`, choice.value, 1, 100);
-        else if (spec.type === OptionType.String) throw new AppConfigError(`${at}: choice values of a string Option must be strings`);
+        if (names.has(choice.name)) throw new AppConfigError(`${at}: two choices are named "${choice.name}"`);
+        names.add(choice.name);
+        if (spec.type !== OptionType.String) checkNumber(`${at} choice "${choice.name}" value`, spec.type, choice.value);
+        else if (typeof choice.value === "string") checkLength(`${at} choice value`, choice.value, 1, 100);
+        else throw new AppConfigError(`${at}: choice values of a string Option must be strings`);
       }
     }
-    if (spec.min !== undefined && spec.max !== undefined && spec.min > spec.max) throw new AppConfigError(`${at}: min is greater than max`);
-    if (spec.minLength !== undefined && (spec.minLength < 0 || spec.minLength > 6000)) throw new AppConfigError(`${at}: minLength must be 0-6000`);
-    if (spec.maxLength !== undefined && (spec.maxLength < 1 || spec.maxLength > 6000)) throw new AppConfigError(`${at}: maxLength must be 1-6000`);
+    for (const limit of ["min", "max"] as const) if (spec[limit] !== undefined) checkNumber(`${at} ${limit}`, spec.type, spec[limit]);
+    for (const limit of ["minLength", "maxLength"] as const) {
+      const length = spec[limit] ?? 1;
+      if (!Number.isInteger(length) || length < (limit === "minLength" ? 0 : 1) || length > 6000) throw new AppConfigError(`${at}: ${limit} must be a whole number up to 6000`);
+    }
+    for (const [low, high] of [
+      ["min", "max"],
+      ["minLength", "maxLength"],
+    ] as const) {
+      if (spec[low]! > spec[high]!) throw new AppConfigError(`${at}: ${low} is greater than ${high}`);
+    }
   }
 }
 
@@ -211,7 +230,7 @@ export function optionDefinitions(options: Options, locales: Record<string, Opti
     if (spec.max !== undefined) json.max_value = spec.max;
     if (spec.minLength !== undefined) json.min_length = spec.minLength;
     if (spec.maxLength !== undefined) json.max_length = spec.maxLength;
-    if (spec.channelTypes) json.channel_types = [...spec.channelTypes];
+    if (spec.channelTypes) json.channel_types = [...new Set(spec.channelTypes)];
     return json as unknown as APIApplicationCommandBasicOption;
   });
 }

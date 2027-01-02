@@ -1,10 +1,13 @@
 // Forms (ADR 0028): a modal's inputs defined once, from which the modal is rendered and its
 // submitted values typed and parsed. Each Field becomes a <Label> around one input; a Field that
 // parses its value (numbers) or resolves it (users, roles, channels) says so in its input's
-// custom_id, so a modal still open across a deploy decodes the same way.
+// custom_id, so a modal still open across a deploy decodes the same way. The values are then checked
+// against the Form as it is now, so the handler only ever sees what its types say.
 import { joinFields } from "./codec.ts";
-import { AppConfigError } from "./errors.ts";
+import { AppConfigError, UserError } from "./errors.ts";
+import { checkRange, type ModalValues, SUBMITTED } from "./handlers.ts";
 import { createNode, type ElementNode } from "./jsx/node.ts";
+import { LIMITS } from "./jsx/render.ts";
 import type { Attachment, Choices, PartialChannel, ResolvedUser, Role } from "./options.ts";
 
 /** What one Field renders and how its value comes back. */
@@ -55,6 +58,8 @@ export const FORM = Symbol.for("composurejs.form");
 export interface Form<V = Record<string, unknown>, P = Partial<V>> {
   /** Renders the Form's Labels, prefilled. */
   readonly [FORM]: (values: Record<string, unknown>) => ElementNode[];
+  /** Checks what a modal submits, throwing a User Error for what the Form does not allow. */
+  readonly [SUBMITTED]: (values: ModalValues) => ModalValues;
   readonly fields: Readonly<Record<string, FieldSpec>>;
   /** Types only. */
   readonly __values?: V;
@@ -72,15 +77,23 @@ const KEY = /^[A-Za-z][\w-]{0,39}$/;
 /**
  * A Form: `<Modal title=".." form={feedback} onSubmit={(c, v) => ..}>` renders a `<Label>` per Field
  * and types `v` from them. Up to 5 Fields (with any `<Text>` children of the modal).
+ * Defined at module scope, it also checks what is submitted, so `v` holds only what the Fields allow,
+ * even when a deploy changed them while the modal was open.
  */
 export function form<const F extends Fields>(fields: F): Form<FormValues<F>, FormPrefill<F>> {
   const specs: Record<string, FieldSpec> = {};
   for (const [key, f] of Object.entries(fields)) {
     if (!KEY.test(key)) throw new AppConfigError(`Form field "${key}": keys are 1-40 letters, digits, "_" or "-", starting with a letter`);
     if (!(f instanceof Field)) throw new AppConfigError(`Form field "${key}" is not a Field; make it with field.text(..), field.radio(..), ...`);
+    const { length } = marked(key, f.spec);
+    if (length > LIMITS.customId) {
+      throw new AppConfigError(
+        `Form field "${key}": its key, label, min and max make a custom_id of ${length} characters; the limit is ${LIMITS.customId}. Shorten the key or the label`,
+      );
+    }
     specs[key] = f.spec;
   }
-  const made: Form<FormValues<F>, FormPrefill<F>> = { [FORM]: (values) => formLabels(made, values), fields: specs };
+  const made: Form<FormValues<F>, FormPrefill<F>> = { [FORM]: (values) => formLabels(made, values), [SUBMITTED]: (values) => submittedValues(specs, values), fields: specs };
   return made;
 }
 
@@ -143,72 +156,92 @@ export function marked(name: string, spec: FieldSpec): string {
   return name;
 }
 
+const TAGS: Record<FieldSpec["kind"], string> = {
+  text: "TextInput",
+  integer: "TextInput",
+  number: "TextInput",
+  radio: "RadioGroup",
+  select: "StringSelect",
+  checkboxes: "CheckboxGroup",
+  checkbox: "Checkbox",
+  user: "UserSelect",
+  role: "RoleSelect",
+  mentionable: "MentionableSelect",
+  channel: "ChannelSelect",
+  files: "FileUpload",
+};
+
+const isNumber = ({ kind }: FieldSpec) => kind === "integer" || kind === "number";
+
 /** The `<Label>`s a Form renders, prefilled with `values`. */
 export function formLabels(form: Form, values: Record<string, unknown> = {}): ElementNode[] {
   return Object.entries(form.fields).map(([name, spec]) => {
+    const { label, description, choices } = spec;
     const prefill = values[name];
-    const required = spec.required ? {} : { required: false };
-    const options = (selected: (value: string) => boolean) =>
-      (spec.choices ?? []).map(({ name: label, value }) => createNode("Option", { value, label, ...(selected(value) && { default: true }) }));
-    const listed = (value: string) => Array.isArray(prefill) && prefill.includes(value);
-    const counts = { ...(spec.min !== undefined && { minValues: spec.min }), ...(spec.max !== undefined && { maxValues: spec.max }) };
-    const id = marked(name, spec);
-    let input: ElementNode;
-    switch (spec.kind) {
-      case "text":
-        input = createNode("TextInput", {
-          name: id,
-          ...required,
-          ...(spec.paragraph && { paragraph: true }),
-          ...(spec.minLength !== undefined && { minLength: spec.minLength }),
-          ...(spec.maxLength !== undefined && { maxLength: spec.maxLength }),
-          ...(spec.placeholder !== undefined && { placeholder: spec.placeholder }),
-          ...(typeof prefill === "string" && { value: prefill }),
-        });
-        break;
-      case "integer":
-      case "number":
-        input = createNode("TextInput", {
-          name: id,
-          ...required,
-          maxLength: 32,
-          ...(spec.placeholder !== undefined && { placeholder: spec.placeholder }),
-          ...(typeof prefill === "number" && { value: String(prefill) }),
-        });
-        break;
-      case "radio":
-        input = createNode("RadioGroup", { name: id, ...required, children: options((v) => v === prefill) });
-        break;
-      case "select":
-        input = createNode("StringSelect", {
-          name: id,
-          ...required,
-          ...counts,
-          ...(spec.placeholder !== undefined && { placeholder: spec.placeholder }),
-          children: options(listed),
-        });
-        break;
-      case "checkboxes":
-        input = createNode("CheckboxGroup", { name: id, ...required, ...counts, children: options(listed) });
-        break;
-      case "checkbox":
-        input = createNode("Checkbox", { name: id, ...(prefill === true && { default: true }) });
-        break;
-      case "files":
-        input = createNode("FileUpload", { name: id, ...required, ...counts, ...(spec.fileTypes && { fileTypes: [...spec.fileTypes] }) });
-        break;
-      default: {
-        const tag = { user: "UserSelect", role: "RoleSelect", mentionable: "MentionableSelect", channel: "ChannelSelect" }[spec.kind];
-        input = createNode(tag, {
-          name: id,
-          ...required,
-          ...counts,
-          ...(spec.placeholder !== undefined && { placeholder: spec.placeholder }),
-          ...(Array.isArray(prefill) && { defaultValues: prefill }),
-          ...(spec.channelTypes && { channelTypes: [...spec.channelTypes] }),
-        });
-      }
-    }
-    return createNode("Label", { text: spec.label, ...(spec.description !== undefined && { description: spec.description }), children: input });
+    const tag = TAGS[spec.kind];
+    const number = isNumber(spec);
+    const input = createNode(tag, {
+      name: marked(name, spec),
+      // Required is Discord's default.
+      required: spec.required ? undefined : false,
+      placeholder: spec.placeholder,
+      paragraph: spec.paragraph,
+      minLength: spec.minLength,
+      maxLength: number ? 32 : spec.maxLength,
+      // A number's range goes in its name, and is checked on submit.
+      minValues: number ? undefined : spec.min,
+      maxValues: number ? undefined : spec.max,
+      channelTypes: spec.channelTypes,
+      fileTypes: spec.fileTypes,
+      value: tag === "TextInput" && prefill !== undefined ? String(prefill) : undefined,
+      default: spec.kind === "checkbox" && prefill === true ? true : undefined,
+      defaultValues: !choices && Array.isArray(prefill) ? prefill : undefined,
+      children: choices?.map(({ name, value }) => {
+        const picked = Array.isArray(prefill) ? prefill.includes(value) : prefill === value;
+        return createNode("Option", { value, label: name, default: picked || undefined });
+      }),
+    });
+    return createNode("Label", { text: label, description, children: input });
   });
+}
+
+function submittedValues(fields: Record<string, FieldSpec>, values: ModalValues): ModalValues {
+  const out = { ...values };
+  for (const key in fields) out[key] = submittedValue(fields[key]!, values[key], key in values);
+  return out;
+}
+
+/** One Field's value, as its type says. Discord checks most of this; a modal opened before a deploy was made from another Form. */
+function submittedValue(spec: FieldSpec, value: unknown, present: boolean): unknown {
+  const { kind, label, choices, min, max } = spec;
+  const fail = (what: string): never => {
+    throw new UserError(`"${label}" ${what}.`);
+  };
+  const changed = () => fail("has changed since you opened this form. Open it again");
+  if (kind === "checkbox") return value === true;
+
+  const number = isNumber(spec);
+  const several = kind !== "text" && kind !== "radio" && !number;
+  const all = several ? (value ?? []) : value === undefined ? [] : [value];
+  if (!Array.isArray(all)) return changed();
+  if (all.length === 0) {
+    if (spec.required && !(several && min === 0)) return present ? fail("is required") : changed();
+    return several ? all : undefined;
+  }
+  const type = several ? "object" : number ? "number" : "string";
+  if (!all.every((v) => (choices ? choices.some((c) => c.value === v) : typeof v === type))) changed();
+
+  if (several) {
+    const most = max ?? (kind === "checkboxes" ? choices!.length : 1);
+    if (min && all.length < min) fail(`needs at least ${min}`);
+    if (all.length > most) fail(`takes at most ${most}`);
+  } else if (number) {
+    if (kind === "integer" && !Number.isInteger(value)) changed();
+    checkRange(label, value as number, min, max);
+  } else if (kind === "text") {
+    // Discord may count an emoji as one or two, so the count that lets more through decides.
+    checkRange(label, (value as string).length, spec.minLength, undefined, " characters");
+    checkRange(label, [...(value as string)].length, undefined, spec.maxLength, " characters");
+  }
+  return value;
 }

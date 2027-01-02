@@ -160,7 +160,7 @@ export const Seats = () => (
 
 ```txt
 ERROR Handler failed command=seats
-RenderError: A <Row> holds at most 5
+RenderError: A <Row> holds 1-5
 <Button>s, this one has 6
 ```
 
