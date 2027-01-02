@@ -4,7 +4,7 @@
 // Three steps: collect the sites, give them ids, emit the code.
 import { createHash } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
-import MagicString, { type SourceMap } from "magic-string";
+import MagicString, { Bundle, type SourceMap } from "magic-string";
 import { parseSync } from "oxc-parser";
 import { type Capture, captureLocals, type IsGlobal, isLate, isRuntimeGlobal } from "./captures.ts";
 import { HandlerTransformError } from "./errors.ts";
@@ -138,8 +138,8 @@ export function transformHandlers(
       at: `${file}:${line}:${column}`,
     };
   });
-  const s = emit(code, program, sites, handlers);
-  return { code: s.toString(), map: s.generateMap({ hires: true, source: id, includeContent: true }), handlers };
+  const output = emit(code, id, program, sites, handlers);
+  return { code: output.toString(), map: output.generateMap({ hires: true, includeContent: true }), handlers };
 }
 
 /** Every handler in the module, in source order, save those found `later`. */
@@ -318,37 +318,48 @@ function generatedId(file: string, { owner, ordinal, attr, captures }: Site, giv
   return id;
 }
 
-/** The module with each site's handler hoisted after the imports. */
-function emit(code: string, program: Node, sites: Site[], handlers: ShippedHandler[]): MagicString {
+/**
+ * The module with each site's handler hoisted after the imports. It is put together from pieces of
+ * the module rather than copied text, so that all of it, hoisted or in place, keeps its position in
+ * the source map: an error in a handler points at where it was written.
+ */
+function emit(code: string, id: string, program: Node, sites: Site[], handlers: ShippedHandler[]): Bundle {
   const s = new MagicString(code);
   // Innermost first, so a handler that returns markup with handlers carries them rewritten. A local
   // stays where it is declared, tagged with its reference; its Captures are read when it renders.
   const replaced = (site: Site) => (site.kind === "named" ? site.call : site.closure);
   const order = sites.map((_, i) => i).sort((a, b) => replaced(sites[b]!).start - replaced(sites[a]!).start);
-  const decls: string[] = [];
+  const hoisted: MagicString[] = [];
   for (const i of order) {
     const site = sites[i]!;
     const { id, where } = handlers[i]!;
     const ref = `__composure_h${i}`;
-    const closure = s.slice(site.closure.start, site.closure.end);
     const values = `[${site.captures.map((c) => c.value).join(", ")}]`;
-    const { start, end } = replaced(site);
-    if (site.kind === "local") {
-      if (site.tops) for (const at of site.tops) s.appendLeft(at, ` ${ref}.local(${site.name}, () => ${values});`);
-      else s.overwrite(start, end, `${ref}.local(${closure}, () => ${values})`);
-    } else if (site.kind === "reference") s.overwrite(start, end, `(typeof ${closure} === "function" ? ${ref}.bind(${values}) : ${closure})`);
-    else s.overwrite(start, end, `${ref}.bind(${values})`);
     const roots = [...new Set(site.captures.map(({ path }) => path.split(".")[0]!))];
     // With its `?.`, so a click does not find a `user` where there was none.
     const captures = site.captures.map(({ path, value }) => (value === "undefined" ? path : value));
-    decls[i] =
-      `const ${ref} = __composure_handler(${JSON.stringify(id)}, ${JSON.stringify(captures)}, (${roots.length > 0 ? `{ ${roots.join(", ")} }` : ""}) => (${closure}), ${JSON.stringify(where)});`;
+    hoisted[i] = s
+      .snip(site.closure.start, site.closure.end)
+      .prepend(`const ${ref} = __composure_handler(${JSON.stringify(id)}, ${JSON.stringify(captures)}, (${roots.length > 0 ? `{ ${roots.join(", ")} }` : ""}) => (`)
+      .append(`), ${JSON.stringify(where)});\n`);
+
+    const { start, end } = replaced(site);
+    if (site.kind === "local") {
+      if (site.tops) for (const at of site.tops) s.appendLeft(at, ` ${ref}.local(${site.name}, () => ${values});`);
+      else s.prependRight(start, `${ref}.local(`).appendLeft(end, `, () => ${values})`);
+    } else if (site.kind === "reference") s.prependRight(start, `(typeof ${site.closure.name} === "function" ? ${ref}.bind(${values}) : `).appendLeft(end, ")");
+    else s.overwrite(start, end, `${ref}.bind(${values})`);
   }
-  const header = `\nimport { __handler as __composure_handler } from "composurejs";\n${decls.join("\n")}\n`;
-  const lastImport = (program.body as Node[]).findLast((n) => n.type === "ImportDeclaration");
-  if (lastImport) s.appendLeft(lastImport.end, header);
-  else s.prepend(header);
-  return s;
+
+  const output = new Bundle({ separator: "" });
+  const add = (content: MagicString) => output.addSource({ filename: id, content });
+  const split = (program.body as Node[]).findLast((n) => n.type === "ImportDeclaration")?.end ?? 0;
+  const header = `\nimport { __handler as __composure_handler } from "composurejs";\n`;
+  if (split > 0) add(s.snip(0, split).append(header));
+  else output.prepend(header);
+  hoisted.forEach(add);
+  add(split > 0 ? s.snip(split, code.length) : s);
+  return output;
 }
 
 /**
