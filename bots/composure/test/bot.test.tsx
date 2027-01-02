@@ -9,6 +9,7 @@ import {
   type Buildable,
   messageCommand,
   MockTransport,
+  runApp,
   sendEvent,
   TEST_APPLICATION_ID,
   TEST_CHANNEL_ID,
@@ -20,6 +21,7 @@ import {
 } from "composurejs/testing";
 import { COMPOSURE_VERSION } from "../src/about.tsx";
 import { app } from "../src/app.tsx";
+import { announce } from "../src/index.ts";
 import { ANNOUNCED_KEY, announceNew } from "../src/notify.tsx";
 import { ERROR, FOOTER, PRIMARY, SECONDARY } from "../src/ui.tsx";
 import { ANNOUNCE, FEEDBACK, follower, LOG, message, NEWS, POSTED, World } from "./world.ts";
@@ -228,6 +230,14 @@ test("the cron announces new releases, oldest first", async () => {
   expect(first.components[0].accent_color).toBe(PRIMARY);
   expect(JSON.stringify(first)).toContain("composurejs v0.1.1 is out");
   expect(JSON.stringify(discord[2]!.json)).toContain("composurejs v0.1.2 is out");
+});
+
+test("the cron's run announces with the App's own clients", async () => {
+  world.kv.set(ANNOUNCED_KEY, "0.1.1");
+  vi.spyOn(console, "info").mockImplementation(() => {});
+  const { requests } = await runApp(app, announce, { data: world.data, transport: world.fetch });
+  expect(requests.map((r) => r.path)).toEqual([`/channels/${ANNOUNCE}/messages`, `/channels/${ANNOUNCE}/messages/${POSTED}/crosspost`]);
+  expect(world.kv.get(ANNOUNCED_KEY)).toBe("0.1.2");
 });
 
 test("/docs finds guide sections and API items", async () => {

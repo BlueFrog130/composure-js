@@ -43,11 +43,14 @@ type WithId<T> = Partial<T> & { id: string };
 const JOINED_AT = "2024-01-01T00:00:00.000Z";
 const PERMISSIONS = "2248473465835073";
 
+const permissionSet = (permissions: (bigint | string)[]) => String(permissions.reduce<bigint>((set, p) => set | BigInt(p), 0n));
+
 /** Who invokes the Interaction and where; shared by every builder. */
 abstract class InteractionBuilder<I extends Interaction> implements Buildable<I> {
   #user: User = testUser;
   #guildId: string | undefined = TEST_GUILD_ID;
   #member: Partial<Member> = {};
+  #permissions: string | undefined;
   #locale = "en-US";
   #appPermissions = PERMISSIONS;
 
@@ -74,9 +77,18 @@ abstract class InteractionBuilder<I extends Interaction> implements Buildable<I>
     return this;
   }
 
-  /** The bot's permissions in the channel (`app_permissions`), as flags or Discord's decimal string. */
-  appPermissions(permissions: bigint | string): this {
-    this.#appPermissions = String(permissions);
+  /**
+   * The member's permissions in the channel, for `c.can`: `.permissions(Permission.BanMembers)`.
+   * Exactly these, none when empty; flags or Discord's decimal strings. Nothing in a DM.
+   */
+  permissions(...permissions: (bigint | string)[]): this {
+    this.#permissions = permissionSet(permissions);
+    return this;
+  }
+
+  /** The bot's permissions in the channel (`app_permissions`), for `c.appCan`; as `permissions` takes them. */
+  appPermissions(...permissions: (bigint | string)[]): this {
+    this.#appPermissions = permissionSet(permissions);
     return this;
   }
 
@@ -97,7 +109,17 @@ abstract class InteractionBuilder<I extends Interaction> implements Buildable<I>
       ? {
           guild_id: this.#guildId,
           guild_locale: "en-US",
-          member: { user: this.#user, roles: [], joined_at: JOINED_AT, deaf: false, mute: false, flags: 0, permissions: PERMISSIONS, ...this.#member },
+          member: {
+            user: this.#user,
+            roles: [],
+            joined_at: JOINED_AT,
+            deaf: false,
+            mute: false,
+            flags: 0,
+            permissions: PERMISSIONS,
+            ...this.#member,
+            ...(this.#permissions !== undefined && { permissions: this.#permissions }),
+          },
           context: 0,
         }
       : { user: this.#user, context: 1 };
@@ -134,6 +156,22 @@ abstract class ResolvingBuilder<I extends Interaction> extends InteractionBuilde
   protected resolveUser(user: WithId<User>, member?: Partial<ResolvedMember>): string {
     this.resolvedUsers.set(user.id, [toUser(user), member]);
     return user.id;
+  }
+
+  protected resolveRole(role: WithId<Role>): string {
+    this.resolved.roles[role.id] = { name: "role", color: 0, hoist: false, position: 1, permissions: "0", managed: false, mentionable: true, flags: 0, ...role };
+    return role.id;
+  }
+
+  protected resolveChannel(channel: WithId<PartialChannel>): string {
+    this.resolved.channels[channel.id] = { type: 0, name: "general", permissions: PERMISSIONS, ...channel };
+    return channel.id;
+  }
+
+  protected resolveAttachment(attachment: WithId<Attachment>): string {
+    const url = `https://cdn.test/${attachment.id}`;
+    this.resolved.attachments[attachment.id] = { filename: "file.txt", size: 1, url, proxy_url: url, ...attachment };
+    return attachment.id;
   }
 
   protected resolvedData(): Data | undefined {
@@ -175,20 +213,17 @@ class ChatInputBuilder<I extends Interaction> extends ResolvingBuilder<I> {
   }
 
   channel(name: string, channel: WithId<PartialChannel>): this {
-    this.resolved.channels[channel.id] = { type: 0, name: "general", permissions: PERMISSIONS, ...channel };
-    this.options.push({ name, type: OptionType.Channel, value: channel.id });
+    this.options.push({ name, type: OptionType.Channel, value: this.resolveChannel(channel) });
     return this;
   }
 
   role(name: string, role: WithId<Role>): this {
-    this.resolved.roles[role.id] = { name: "role", color: 0, hoist: false, position: 1, permissions: "0", managed: false, mentionable: true, flags: 0, ...role };
-    this.options.push({ name, type: OptionType.Role, value: role.id });
+    this.options.push({ name, type: OptionType.Role, value: this.resolveRole(role) });
     return this;
   }
 
   attachment(name: string, attachment: WithId<Attachment>): this {
-    this.resolved.attachments[attachment.id] = { filename: "file.txt", size: 1, url: "https://cdn.test/file.txt", proxy_url: "https://cdn.test/file.txt", ...attachment };
-    this.options.push({ name, type: OptionType.Attachment, value: attachment.id });
+    this.options.push({ name, type: OptionType.Attachment, value: this.resolveAttachment(attachment) });
     return this;
   }
 
@@ -321,12 +356,17 @@ class ComponentBuilder extends InteractionBuilder<APIMessageComponentInteraction
   }
 }
 
+/** An input's name; a Form Field's `custom_id` adds how it decodes after "~". */
+export const inputName = (customId: string): string => customId.split("~")[0]!;
+
 /** A value submitted for one modal input. */
 export type SubmittedValue = string | boolean | string[] | null;
 
 class ModalSubmitBuilder extends ResolvingBuilder<APIModalSubmitInteraction> {
   protected readonly type = 5;
-  readonly #inputs: Data[] = [];
+  readonly #inputs = new Map<string, Data>();
+  /** The modal's own inputs, when it is known: what they submit keeps their type and `custom_id`. */
+  readonly #shown = new Map<string, Data>();
   #message: Data | undefined;
 
   constructor(readonly customId: string) {
@@ -343,30 +383,52 @@ class ModalSubmitBuilder extends ResolvingBuilder<APIModalSubmitInteraction> {
           : value === null
             ? { type: 21, custom_id: customId, value: null }
             : { type: 4, custom_id: customId, value };
-    this.#inputs.push({ type: 18, component });
+    return this.#put(component);
+  }
+
+  /** @internal An input the modal shows, with `value`, or as Discord sends one the user did not touch. */
+  input(shown: Data, value: SubmittedValue | undefined): this {
+    const { type, custom_id, default_values = [], options = [] } = shown as { type: number; custom_id: string; default_values?: { id: string; type: string }[]; options?: Data[] };
+    this.#shown.set(inputName(custom_id), { type, custom_id });
+    const picked = [...options.filter((o) => o.default).map((o) => o.value as string), ...default_values.map(({ id }) => id)];
+    switch (type) {
+      case 4:
+        return this.#put({ custom_id, value: value ?? shown.value ?? "" });
+      case 21:
+        return this.#put({ custom_id, value: value === undefined ? (picked[0] ?? null) : value });
+      case 23:
+        return this.#put({ custom_id, value: value ?? shown.default ?? false });
+    }
+    const values = value === undefined ? picked : Array.isArray(value) ? value : value ? [String(value)] : [];
+    for (const id of values) {
+      const role = type === 6 || default_values.some((d) => d.id === id && d.type === "role");
+      if (role) this.resolveRole({ id });
+      else if (type === 5 || type === 7) this.resolveUser({ id });
+      else if (type === 8) this.resolveChannel({ id });
+      else if (type === 19) this.resolveAttachment({ id });
+    }
+    return this.#put({ custom_id, values });
+  }
+
+  #put(component: Data): this {
+    const name = inputName(component.custom_id as string);
+    this.#inputs.set(name, { type: 18, component: { ...component, ...this.#shown.get(name) } });
     return this;
   }
 
   /** Users chosen in a `<UserSelect>` (or a Form's `field.user`), resolved as Discord sends them. */
   users(customId: string, users: WithId<User>[]): this {
-    this.#inputs.push({ type: 18, component: { type: 5, custom_id: customId, values: users.map((u) => this.resolveUser(u)) } });
-    return this;
+    return this.#put({ type: 5, custom_id: customId, values: users.map((u) => this.resolveUser(u)) });
   }
 
   /** Roles chosen in a `<RoleSelect>` (or a Form's `field.role`), resolved as Discord sends them. */
   roles(customId: string, roles: WithId<Role>[]): this {
-    for (const role of roles) {
-      this.resolved.roles[role.id] = { name: "role", color: 0, hoist: false, position: 1, permissions: "0", managed: false, mentionable: true, flags: 0, ...role };
-    }
-    this.#inputs.push({ type: 18, component: { type: 6, custom_id: customId, values: roles.map((r) => r.id) } });
-    return this;
+    return this.#put({ type: 6, custom_id: customId, values: roles.map((r) => this.resolveRole(r)) });
   }
 
   /** Files uploaded to a `<FileUpload>`. */
   files(customId: string, attachments: WithId<Attachment>[]): this {
-    for (const a of attachments) this.resolved.attachments[a.id] = { filename: "file.txt", size: 1, url: `https://cdn.test/${a.id}`, proxy_url: `https://cdn.test/${a.id}`, ...a };
-    this.#inputs.push({ type: 18, component: { type: 19, custom_id: customId, values: attachments.map((a) => a.id) } });
-    return this;
+    return this.#put({ type: 19, custom_id: customId, values: attachments.map((a) => this.resolveAttachment(a)) });
   }
 
   /** Opened from a component on this message, so the submit can Update it. */
@@ -377,7 +439,7 @@ class ModalSubmitBuilder extends ResolvingBuilder<APIModalSubmitInteraction> {
 
   protected data(): Data {
     const resolved = this.resolvedData();
-    return { custom_id: this.customId, components: this.#inputs, ...(resolved && { resolved }) };
+    return { custom_id: this.customId, components: [...this.#inputs.values()], ...(resolved && { resolved }) };
   }
 
   protected override extra(): Data {
