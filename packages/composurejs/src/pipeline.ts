@@ -472,7 +472,7 @@ async function autocomplete<E extends Env>(command: AnyCommand<E>, c: Context<E,
 
 /**
  * Discord rejects the whole answer for one bad Choice, and the user would see no suggestions
- * without knowing why: over-long names are cut, empty names and over-long values are dropped
+ * without knowing why: over-long names are cut (never inside an emoji's surrogate pair), empty names and over-long values are dropped
  * (logged), and the first 25 are kept.
  */
 function suggestions<E extends Env>(c: Context<E>, results: readonly (Choice | string | number)[]): Choice[] {
@@ -484,7 +484,7 @@ function suggestions<E extends Env>(c: Context<E>, results: readonly (Choice | s
       c.log.warn({ msg: "Autocomplete Choice dropped: names and string values must be 1-100 characters", name: name.slice(0, 40) });
       continue;
     }
-    out.push({ name: name.length > LIMITS.optionText ? `${name.slice(0, LIMITS.optionText - 1)}…` : name, value });
+    out.push({ name: name.length > LIMITS.optionText ? `${name.slice(0, LIMITS.optionText - 1).replace(/[\uD800-\uDBFF]$/, "")}…` : name, value });
   }
   return out;
 }
