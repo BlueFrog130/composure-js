@@ -1,0 +1,30 @@
+name: Bug
+description: Something does not work as the guide or the types say
+labels: [needs-triage]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happens, and what did you expect?
+      description: With the smallest code that shows it. For a View, what Discord shows or the error the bot logs.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: composurejs version
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Where does it run?
+      options: [Cloudflare Workers, Node, Bun, "vite dev", Tests, Other]
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: For a setup problem, the output of `composure doctor`, which shows no secrets. Remove tokens from anything else.
+      render: text

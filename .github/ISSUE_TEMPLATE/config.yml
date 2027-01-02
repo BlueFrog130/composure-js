@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Security
+    url: https://github.com/BlueFrog130/composure-js/security/advisories/new
+    about: Report a vulnerability privately.
+  - name: Troubleshooting
+    url: https://bluefrog130.github.io/composure-js/guide/troubleshooting
+    about: Discord refuses the endpoint, "This interaction failed", "This message is outdated.", and more.
