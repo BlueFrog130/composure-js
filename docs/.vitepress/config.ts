@@ -73,6 +73,7 @@ export default defineConfig({
           items: [
             { text: "Messages and buttons", link: "/guide/recipes" },
             { text: "Storage and cooldowns", link: "/guide/storage" },
+            { text: "Scheduled work", link: "/guide/scheduled" },
           ],
         },
         {
@@ -86,6 +87,9 @@ export default defineConfig({
           text: "Run and maintain",
           items: [
             { text: "Platforms", link: "/guide/platforms" },
+            { text: "Docker", link: "/guide/docker" },
+            { text: "Deno and serverless", link: "/guide/serverless" },
+            { text: "GitHub Actions", link: "/guide/github-actions" },
             { text: "Testing", link: "/guide/testing" },
             { text: "Logging", link: "/guide/logging" },
             { text: "Troubleshooting", link: "/guide/troubleshooting" },

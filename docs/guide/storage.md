@@ -24,9 +24,9 @@ On Node and Bun, use the database you have. The SQL on this page is SQLite's, an
 Create the resources. Wrangler offers to add each to `wrangler.jsonc`:
 
 ```sh
-npx wrangler kv namespace create KV
-npx wrangler d1 create my-bot --binding DB
-npx wrangler types   # writes worker-configuration.d.ts, with their types in Env
+pnpm exec wrangler kv namespace create KV
+pnpm exec wrangler d1 create my-bot --binding DB
+pnpm exec wrangler types   # writes worker-configuration.d.ts, with their types in Env
 ```
 
 and define the Commands that use them with a factory, which types `c.env`:
@@ -90,7 +90,7 @@ Put the server's id in the key, and answer with the value you wrote rather than 
 
 ## D1
 
-Tables live in migrations. `npx wrangler d1 migrations create my-bot points` makes an empty one to fill in:
+Tables live in migrations. `pnpm exec wrangler d1 migrations create my-bot points` makes an empty one to fill in:
 
 ```sql
 CREATE TABLE points (
@@ -101,7 +101,7 @@ CREATE TABLE points (
 );
 ```
 
-`npx wrangler d1 migrations apply my-bot --local` runs it for `vite dev`, and `--remote` in production, before you deploy the code that needs it.
+`pnpm exec wrangler d1 migrations apply my-bot --local` runs it for `vite dev`, and `--remote` in production, before you deploy the code that needs it.
 
 Change a number in one statement. Reading it, adding one and writing it back loses points when two people thank the same person at once:
 
