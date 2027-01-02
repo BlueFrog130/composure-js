@@ -3,7 +3,7 @@ import { EventContext, type EventContextInit } from "./events.ts";
 import { deferredOutput, type DeferredOutput, Ephemeral, type EphemeralOutput, type Output, Reply } from "./response.ts";
 import type { InteractionClient } from "./rest/interaction.ts";
 import { hasPermissions } from "./permissions.ts";
-import type { Env, MaybePromise, VariablesOf } from "./types.ts";
+import type { Env, MaybePromise, RegisteredEnv, VariablesOf } from "./types.ts";
 
 export interface ContextInit<E extends Env, I extends Interaction> extends EventContextInit<E> {
   interaction: I;
@@ -11,7 +11,7 @@ export interface ContextInit<E extends Env, I extends Interaction> extends Event
 }
 
 /** The `c` every handler receives. */
-export class Context<E extends Env = Env, I extends Interaction = Interaction> extends EventContext<E> {
+export class Context<E extends Env = RegisteredEnv, I extends Interaction = Interaction> extends EventContext<E> {
   /** The Interaction, typed by its kind. */
   readonly interaction: I;
   /** REST authorized by this Interaction's token: follow-ups and the original response. */

@@ -13,7 +13,7 @@ import type {
 import type { Context } from "./context.ts";
 import type { User } from "./discord.ts";
 import { AppConfigError, InvalidOptionsError } from "./errors.ts";
-import type { Env, MaybePromise } from "./types.ts";
+import type { Env, MaybePromise, RegisteredEnv } from "./types.ts";
 
 export const OptionType = {
   Subcommand: 1,
@@ -62,13 +62,13 @@ export function defineChoices(choices: Record<string, string> | Choices): Choice
 /** The value type a `Choices` list allows. */
 export type ChoiceValue<C> = C extends Choices<infer V> ? V : never;
 
-export type AutocompleteContext<E extends Env = Env> = Context<E, APIApplicationCommandAutocompleteInteraction>;
+export type AutocompleteContext<E extends Env = RegisteredEnv> = Context<E, APIApplicationCommandAutocompleteInteraction>;
 
 /**
  * Suggests Choices while the user types. `input` is the focused Option's partial text; `options`
  * holds the raw values of the others filled in so far. At most 25 results are sent.
  */
-export type AutocompleteHandler<T = string | number, E extends Env = any> = (
+export type AutocompleteHandler<T = string | number, E extends Env = RegisteredEnv<any>> = (
   c: AutocompleteContext<E>,
   input: string,
   options: Readonly<Record<string, string | number | boolean | undefined>>,

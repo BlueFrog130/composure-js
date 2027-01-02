@@ -11,7 +11,7 @@ import type { Middleware } from "./middleware.ts";
 import { handleInteraction, serverError } from "./pipeline.ts";
 import type { Output } from "./response.ts";
 import { fetchTransport, type Transport } from "./transport.ts";
-import type { BindingsOf, DataOf, Env, MaybePromise, Platform } from "./types.ts";
+import type { BindingsOf, DataOf, Env, MaybePromise, Platform, RegisteredEnv } from "./types.ts";
 import { importPublicKey } from "./verify.ts";
 
 export interface AppOptions<E extends Env> {
@@ -53,13 +53,13 @@ export interface ScopedDefinition {
 }
 
 /** Renders what the user sees when a handler throws. At most one per App tree. */
-export type ErrorRenderer<E extends Env = Env> = (error: unknown, c: Context<E>) => MaybePromise<Output>;
+export type ErrorRenderer<E extends Env = RegisteredEnv> = (error: unknown, c: Context<E>) => MaybePromise<Output>;
 
 /** Anything an App lists. */
-export type Route<E extends Env = Env> = AnyCommand<E> | App<E>;
+export type Route<E extends Env = RegisteredEnv> = AnyCommand<E> | App<E>;
 
 /** A top-level Command with the middleware around it, outermost first. */
-export interface RouteEntry<E extends Env = Env> {
+export interface RouteEntry<E extends Env = RegisteredEnv> {
   command: AnyCommand<E>;
   chain: Middleware<E>[];
   /** Its Owning Route key, carried in the `custom_id` of handlers its answers render (ADR 0026). */
@@ -67,7 +67,7 @@ export interface RouteEntry<E extends Env = Env> {
 }
 
 /** The App tree flattened for dispatch. */
-export interface Built<E extends Env = Env> {
+export interface Built<E extends Env = RegisteredEnv> {
   /** Keyed by `${type}:${name}`. */
   commands: Map<string, RouteEntry<E>>;
   /** The same entries, keyed by Owning Route key. */
@@ -119,7 +119,7 @@ let generation = 0;
  * The explicit list of Routes a bot serves, built by chaining (ADR 0001). The single source
  * for dispatch and Sync; Apps nest with {@link App.route}.
  */
-export class App<E extends Env = Env> {
+export class App<E extends Env = RegisteredEnv> {
   readonly #options: AppOptions<E>;
   readonly #routes: Route<E>[] = [];
   readonly #middleware: Middleware<E>[] = [];

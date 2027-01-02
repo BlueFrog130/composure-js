@@ -6,7 +6,7 @@ import type { Credentials } from "./credentials.ts";
 import { CredentialsError } from "./errors.ts";
 import { type Logger, serializeError } from "./log.ts";
 import { BotClient, type RestOptions } from "./rest/client.ts";
-import type { BindingsOf, DataOf, Env, MaybePromise, Platform } from "./types.ts";
+import type { BindingsOf, DataOf, Env, MaybePromise, Platform, RegisteredEnv } from "./types.ts";
 
 interface Base<T extends string, D> {
   type: T;
@@ -54,7 +54,7 @@ export interface EventContextInit<E extends Env> {
 }
 
 /** What an Event Handler receives besides the event, and every handler's `c` has too: the Env, Bot Data and the Bot Client. */
-export class EventContext<E extends Env = Env> {
+export class EventContext<E extends Env = RegisteredEnv> {
   /** Platform bindings, secrets and vars. */
   readonly env: BindingsOf<E>;
   /** Bot Data, built once per isolate. */
@@ -89,4 +89,4 @@ export class EventContext<E extends Env = Env> {
 }
 
 /** Answers Webhook Events. At most one App in a tree sets it. */
-export type EventHandler<E extends Env = Env> = (c: EventContext<E>, event: WebhookEvent) => MaybePromise<void>;
+export type EventHandler<E extends Env = RegisteredEnv> = (c: EventContext<E>, event: WebhookEvent) => MaybePromise<void>;

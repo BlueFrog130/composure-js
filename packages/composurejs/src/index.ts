@@ -59,7 +59,7 @@ export { handleEvent, handleInteraction, type HandleOptions, MAX_BODY_BYTES } fr
 export { Ephemeral, type EphemeralOutput, type Output, Reply, Update, type UpdateOutput } from "./response.ts";
 export { LIMITS, render, type Rendered, type RenderedMessage, type RenderedModal } from "./jsx/render.ts";
 export { DISCORD_API, fetchTransport, type Transport } from "./transport.ts";
-export type { BindingsOf, DataOf, Env, Platform, VariablesOf } from "./types.ts";
+export type { BindingsOf, DataOf, Env, Platform, Register, RegisteredEnv, VariablesOf } from "./types.ts";
 export { createTracker, type Tracker } from "./tracker.ts";
 export { verifySignature } from "./verify.ts";
 export * from "./components.ts";

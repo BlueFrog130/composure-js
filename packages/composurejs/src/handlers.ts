@@ -9,10 +9,10 @@ import type { Context } from "./context.ts";
 import { RenderError, UserError } from "./errors.ts";
 import { resolveUser } from "./options.ts";
 import type { Output } from "./response.ts";
-import type { Env, MaybePromise } from "./types.ts";
+import type { Env, MaybePromise, RegisteredEnv } from "./types.ts";
 
-export type ComponentContext<E extends Env = Env> = Context<E, APIMessageComponentInteraction>;
-export type ModalContext<E extends Env = Env> = Context<E, APIModalSubmitInteraction>;
+export type ComponentContext<E extends Env = RegisteredEnv> = Context<E, APIMessageComponentInteraction>;
+export type ModalContext<E extends Env = RegisteredEnv> = Context<E, APIModalSubmitInteraction>;
 
 /** The `custom_id` of a placed handler. */
 export type HandlerRef = string & {};
@@ -20,11 +20,11 @@ export type HandlerRef = string & {};
 type Bivariant<A extends unknown[], R> = { bivarianceHack(...args: A): R }["bivarianceHack"];
 
 /** `onClick`: answers a button click. Returning a View updates the clicked message. */
-export type ClickHandler = Bivariant<[c: ComponentContext<any>], MaybePromise<Output>>;
+export type ClickHandler = Bivariant<[c: ComponentContext<RegisteredEnv<any>>], MaybePromise<Output>>;
 /** `onSelect`: answers a select. Values are typed from `options={Choices}`; otherwise annotate them (`(c, values: Topping[]) => ..`). */
-export type SelectHandler<V extends string = string> = Bivariant<[c: ComponentContext<any>, values: V[]], MaybePromise<Output>>;
+export type SelectHandler<V extends string = string> = Bivariant<[c: ComponentContext<RegisteredEnv<any>>, values: V[]], MaybePromise<Output>>;
 /** `onSubmit`: answers a modal. Values are typed from `form={..}`; otherwise by input `name`, annotated (`(c, v: { reason: string }) => ..`). */
-export type SubmitHandler<V = ModalValues> = Bivariant<[c: ModalContext<any>, values: V], MaybePromise<Output>>;
+export type SubmitHandler<V = ModalValues> = Bivariant<[c: ModalContext<RegisteredEnv<any>>, values: V], MaybePromise<Output>>;
 
 /**
  * Submitted values by input `name`: a string for text inputs and radio groups (`undefined` when

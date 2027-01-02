@@ -13,7 +13,7 @@ import {
 } from "./command.ts";
 import type { Middleware } from "./middleware.ts";
 import type { Options } from "./options.ts";
-import type { Env } from "./types.ts";
+import type { Env, RegisteredEnv } from "./types.ts";
 
 /**
  * Definers bound to one Env, so `c.env`, `c.data` and `c.var` are typed in modules that do
@@ -23,7 +23,7 @@ import type { Env } from "./types.ts";
  * export const { command, middleware } = createFactory<BotEnv>()
  * ```
  */
-export function createFactory<E extends Env>() {
+export function createFactory<E extends Env = RegisteredEnv>() {
   return {
     app: (options?: AppOptions<E>) => new App<E>(options),
     command: <O extends Options = {}>(config: CommandConfig<E, O>) => command<O, E>(config),
