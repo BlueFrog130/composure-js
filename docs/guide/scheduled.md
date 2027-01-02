@@ -102,15 +102,18 @@ CREATE INDEX reminders_due ON reminders (due);
 interface D1PreparedStatement { bind(...values: unknown[]): D1PreparedStatement; run(): Promise<unknown>; all<T>(): Promise<{ results: T[] }> }
 interface D1Database { prepare(sql: string): D1PreparedStatement }
 interface Env { DB: D1Database }
-// @filename: bot.ts
-import { createFactory } from "composurejs"
-export const { app, command } = createFactory<{ Bindings: Env }>()
+// @filename: register.ts
+import "composurejs"
+declare module "composurejs" {
+  interface Register {
+    Env: { Bindings: Env }
+  }
+}
 // @filename: remind.tsx
 // ---cut---
 // src/remind.tsx
-import { type EventContext, option, serializeError } from "composurejs"
+import { command, type EventContext, mention, option, serializeError, timestamp } from "composurejs"
 import { createMessage } from "composurejs/rest"
-import { command } from "./bot.ts"
 
 export const remind = command({
   name: "remind",
@@ -125,12 +128,12 @@ export const remind = command({
     await c.env.DB.prepare("INSERT INTO reminders (id, channel, user, what, due) VALUES (?1, ?2, ?3, ?4, ?5)")
       .bind(c.interaction.id, c.channelId, c.user.id, what, due)
       .run()
-    return c.ephemeral(`I'll remind you <t:${Math.ceil(due / 1000)}:R>.`)
+    return c.ephemeral(`I'll remind you ${timestamp(due, "R")}.`)
   },
 })
 
 /** Sends the reminders that are due; for a cron trigger every minute. */
-export async function sendReminders(c: EventContext<{ Bindings: Env }>): Promise<void> {
+export async function sendReminders(c: EventContext): Promise<void> {
   const { results } = await c.env.DB.prepare(
     "DELETE FROM reminders WHERE id IN (SELECT id FROM reminders WHERE due <= ?1 ORDER BY due LIMIT 50) RETURNING channel, user, what",
   )
@@ -138,7 +141,7 @@ export async function sendReminders(c: EventContext<{ Bindings: Env }>): Promise
     .all<{ channel: string; user: string; what: string }>()
   await Promise.all(
     results.map((r) =>
-      createMessage(c.bot, r.channel, `<@${r.user}> ${r.what}`, { allowed_mentions: { users: [r.user] } }).catch((error: unknown) =>
+      createMessage(c.bot, r.channel, `${mention.user(r.user)} ${r.what}`, { allowed_mentions: { users: [r.user] } }).catch((error: unknown) =>
         c.log.warn({ msg: "Reminder not sent", channel: r.channel, error: serializeError(error) }),
       ),
     ),

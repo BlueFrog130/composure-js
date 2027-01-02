@@ -17,6 +17,7 @@ Every setting, with its default. For functions, tags and types, hover them in yo
 | `data` | `undefined` | Builds [Bot Data](./platforms#credentials-and-bot-data), `c.data`, once per isolate. |
 | `loadTimeout` | `10000` ms | How long either loader may take. |
 | `autoDefer` | `{ after: 2000 }` | When a slow handler is [deferred for you](./deferring#auto-defer), in ms. `false` turns it off. |
+| `allowedMentions` | `{ parse: ["users"] }` | [Who messages may ping](./responses#who-a-message-pings), unless a message says otherwise. |
 | `logger` | `info` and above, to the console | [Logger options](#logger-options), or a [logger of your own](./logging#your-own-logger). |
 | `eventsPath` | `"/events"` | Where [Webhook Events](./events) arrive. |
 | `maxSignatureAge` | `300` s | The oldest request accepted, by its signed timestamp. |

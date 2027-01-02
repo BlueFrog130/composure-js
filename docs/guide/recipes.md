@@ -179,7 +179,7 @@ Components V2 replace embeds: a [`<Container>`](./components#layout) has the col
 | `fields` | `<Text>**Name**<br />value</Text>` |
 | `thumbnail` | `<Section accessory={<Thumbnail src=".." />}>` |
 | `image` | `<Gallery><Item src=".." /></Gallery>` |
-| `timestamp` | `<t:1700000000:f>` in a `<Text>` |
+| `timestamp` | `{timestamp(Date.now())}` in a `<Text>` |
 
 When something you have already makes embeds, answer with the raw response:
 

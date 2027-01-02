@@ -29,17 +29,23 @@ pnpm exec wrangler d1 create my-bot --binding DB
 pnpm exec wrangler types   # writes worker-configuration.d.ts, with their types in Env
 ```
 
-and define the Commands that use them with a factory, which types `c.env`:
+and [tell composurejs](./commands#typing-c-env-and-c-data), which types `c.env` in every handler:
 
 ```ts twoslash
 // @filename: env.d.ts
 interface Env { KV: object; DB: object }
-// @filename: bot.ts
+// @filename: app.ts
 // ---cut---
-// src/bot.ts
-import { createFactory } from "composurejs"
+// src/app.tsx
+import { App } from "composurejs"
 
-export const { app, command } = createFactory<{ Bindings: Env }>()
+declare module "composurejs" {
+  interface Register {
+    Env: { Bindings: Env }
+  }
+}
+
+export const app = new App()
 ```
 
 ## KV
@@ -50,14 +56,17 @@ A setting per server:
 // @filename: env.d.ts
 interface KVNamespace { get(key: string): Promise<string | null>; put(key: string, value: string): Promise<void> }
 interface Env { KV: KVNamespace }
-// @filename: bot.ts
-import { createFactory } from "composurejs"
-export const { app, command } = createFactory<{ Bindings: Env }>()
+// @filename: register.ts
+import "composurejs"
+declare module "composurejs" {
+  interface Register {
+    Env: { Bindings: Env }
+  }
+}
 // @filename: reports.tsx
 // ---cut---
-import { Ephemeral, option, Permission, Text, UserError } from "composurejs"
+import { command, mention, option, Permission, Text, UserError } from "composurejs"
 import { createMessage } from "composurejs/rest"
-import { command } from "./bot.ts"
 
 export const setReports = command({
   name: "set-reports",
@@ -68,7 +77,7 @@ export const setReports = command({
   handler: async (c, { channel }) => {
     if (!c.can(Permission.ManageGuild)) throw new UserError("You need Manage Server for that.")
     await c.env.KV.put(`reports:${c.guildId}`, channel.id)
-    return Ephemeral(`Reports go to <#${channel.id}>, within a minute or so.`)
+    return c.ephemeral(`Reports go to ${mention.channel(channel)}, within a minute or so.`)
   },
 })
 
@@ -80,8 +89,8 @@ export const report = command({
   handler: async (c, { what }) => {
     const channel = await c.env.KV.get(`reports:${c.guildId}`)
     if (!channel) throw new UserError("This server has no channel for reports yet.")
-    await createMessage(c.bot, channel, <Text>{what}</Text>, { allowed_mentions: { parse: [] } })
-    return Ephemeral("Sent. Thank you!")
+    await createMessage(c.bot, channel, <Text>{what}</Text>)
+    return c.ephemeral("Sent. Thank you!")
   },
 })
 ```
@@ -110,13 +119,16 @@ Change a number in one statement. Reading it, adding one and writing it back los
 interface D1PreparedStatement { bind(...values: unknown[]): D1PreparedStatement; first<T>(): Promise<T | null> }
 interface D1Database { prepare(sql: string): D1PreparedStatement }
 interface Env { DB: D1Database }
-// @filename: bot.ts
-import { createFactory } from "composurejs"
-export const { app, command } = createFactory<{ Bindings: Env }>()
+// @filename: register.ts
+import "composurejs"
+declare module "composurejs" {
+  interface Register {
+    Env: { Bindings: Env }
+  }
+}
 // @filename: thank.tsx
 // ---cut---
-import { option, UserError } from "composurejs"
-import { command } from "./bot.ts"
+import { command, option, UserError } from "composurejs"
 
 export const thank = command({
   name: "thank",
@@ -152,7 +164,7 @@ interface D1PreparedStatement { bind(...values: unknown[]): D1PreparedStatement;
 interface D1Database { prepare(sql: string): D1PreparedStatement }
 // ---cut---
 // src/cooldown.ts
-import { UserError } from "composurejs"
+import { timestamp, UserError } from "composurejs"
 
 /** Starts a cooldown of `ms`, or tells the user when the current one ends. */
 export async function cooldown(db: D1Database, key: string, ms: number): Promise<void> {
@@ -167,7 +179,7 @@ export async function cooldown(db: D1Database, key: string, ms: number): Promise
     .first()
   if (started) return
   const current = await db.prepare("SELECT ends FROM cooldowns WHERE key = ?1").bind(key).first<{ ends: number }>()
-  throw new UserError(`You can do that again <t:${Math.ceil((current?.ends ?? now + ms) / 1000)}:R>.`)
+  throw new UserError(`You can do that again ${timestamp(current?.ends ?? now + ms, "R")}.`)
 }
 ```
 
@@ -175,14 +187,18 @@ export async function cooldown(db: D1Database, key: string, ms: number): Promise
 // @filename: env.d.ts
 interface D1Database { prepare(sql: string): unknown }
 interface Env { DB: D1Database }
-// @filename: bot.ts
-import { createFactory } from "composurejs"
-export const { app, command } = createFactory<{ Bindings: Env }>()
+// @filename: register.ts
+import "composurejs"
+declare module "composurejs" {
+  interface Register {
+    Env: { Bindings: Env }
+  }
+}
 // @filename: cooldown.ts
 export declare function cooldown(db: D1Database, key: string, ms: number): Promise<void>
 // @filename: daily.tsx
 // ---cut---
-import { command } from "./bot.ts"
+import { command } from "composurejs"
 import { cooldown } from "./cooldown.ts"
 
 export const daily = command({
@@ -195,7 +211,7 @@ export const daily = command({
 })
 ```
 
-The key decides who shares it: a user as here, a channel (`c.channelId`) or a server (`c.guildId`). Discord shows `<t:..:R>` as "in 3 hours", counting down.
+The key decides who shares it: a user as here, a channel (`c.channelId`) or a server (`c.guildId`). Discord shows `timestamp(.., "R")` as "in 3 hours", counting down.
 
 Call it in the handler, after checking the input, so a mistake doesn't start the cooldown. In [Middleware](./middleware) it would also run for every button the Command sends and for each letter typed into an autocomplete.
 

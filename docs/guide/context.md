@@ -44,14 +44,14 @@ Clicks, selects, modal submits and autocomplete get the same `c` as Commands. An
 `c.member` is Discord's member object: `nick`, `roles` (role ids), `joined_at`, and so on. Check permissions with `c.can`, which reads the ones Discord computed for this channel, and use `roles` when your bot gives a role a meaning of its own:
 
 ```tsx twoslash
-import { command } from "composurejs"
+import { command, mention } from "composurejs"
 const DJ = "234567890123456789"
 // ---cut---
 export const skip = command({
   name: "skip",
   description: "Skip this song",
   contexts: ["guild"],
-  handler: (c) => (c.member?.roles.includes(DJ) ? "Skipped." : c.ephemeral(`Only <@&${DJ}> can skip.`)),
+  handler: (c) => (c.member?.roles.includes(DJ) ? "Skipped." : c.ephemeral(`Only ${mention.role(DJ)} can skip.`)),
 })
 ```
 

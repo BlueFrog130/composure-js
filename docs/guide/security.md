@@ -72,6 +72,7 @@ export const Approve = ({ id }: { id: string }) => (
 ## What users type
 
 - **Autocomplete only suggests.** The user can send any text, so look the value up in the Command's handler and refuse one you don't know. Suggest only what this user may see: a list of private projects is private in the suggestions too. To limit a value to a fixed set, use [`.choices(..)`](./commands#options), which Discord enforces.
+- **Text you repeat** can't ping a role or `@everyone`, because [messages ping users only](./responses#who-a-message-pings) unless you say otherwise. Keep it so for anything a user typed. It can still hold formatting, such as a link with a harmless looking name: `escapeMarkdown(text)` shows it as typed.
 - **Modal values** are typed from your [Form](./views#forms) and checked against it. Without a Form, or with one made where the modal renders, check them yourself.
 - **Pass values to SQL as parameters**, as in [D1](./storage#d1), never as part of the query.
 - **Don't fetch a URL a user typed** from a server inside your own network. It can name machines only that server reaches. Uploaded files come from Discord's own hosts.
