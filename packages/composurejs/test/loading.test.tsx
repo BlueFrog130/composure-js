@@ -3,9 +3,8 @@
 import { describe, expect, test, vi } from "vitest";
 import { App, type AppOptions, Button, command, group, MAX_BODY_BYTES, Modal, Row, Text } from "composurejs";
 import { answer, autocomplete, chatInput, ping, recordLogs, TestKey, webhookEvent } from "composurejs/testing";
-import { FakeDiscord } from "./fake-discord.ts";
+import { FakeDiscord, sleep } from "./fake-discord.ts";
 
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 type E = { Data: { greeting: string } };
 
 const key = await TestKey.generate();

@@ -145,3 +145,12 @@ function textOf(message: Message): string {
   ];
   return [message.content, ...message.components.flatMap(walk)].filter(Boolean).join(" ");
 }
+
+/**
+ * Outlasts every timer shorter than `ms`, even on a machine so busy that they all run late: Node may
+ * then run timers out of order, but it runs all that are due before the next immediate.
+ */
+export async function sleep(ms: number): Promise<void> {
+  await new Promise((resolve) => setTimeout(resolve, ms));
+  await new Promise((resolve) => setImmediate(resolve));
+}

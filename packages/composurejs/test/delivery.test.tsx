@@ -21,9 +21,7 @@ import {
   UserError,
 } from "composurejs";
 import { answer, autocomplete, chatInput, MockTransport, recordLogs, TestPlatform } from "composurejs/testing";
-import { FakeDiscord } from "./fake-discord.ts";
-
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+import { FakeDiscord, sleep } from "./fake-discord.ts";
 
 const form = (
   <Modal title="Form" customId="form">
