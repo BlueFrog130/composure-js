@@ -5,7 +5,7 @@ import { findApp, PLUGIN_NAME } from "./app-module.ts";
 import { isRuntimeGlobal } from "./captures.ts";
 import { type DevOptions, setupDevLoop } from "./dev.ts";
 import { describeBreaks, describeMoves, diffLock, type HandlerLock, inCi, LOCK_FILE, type LockDiff, lockOf, readLock, writeLock } from "./lock.ts";
-import { HandlerTransformError, lineColumn, loadModule, parseModule, relativePath, type ShippedHandler, transformHandlers } from "./transform.ts";
+import { HandlerTransformError, loadModule, located, parseModule, relativePath, type ShippedHandler, transformHandlers } from "./transform.ts";
 import { tunnelFor } from "./tunnel.ts";
 
 export interface ComposureOptions {
@@ -60,10 +60,7 @@ export default function composure(options: ComposureOptions = {}): Plugin<Compos
   const defined = new Set<string>();
   const isGlobal = (name: string) => defined.has(name) || !!process.env.VITEST || isRuntimeGlobal(name);
   // `vite build` prints only the message, so it carries the position (`vite dev` adds a frame).
-  const at = (code: string, file: string, pos: number, message: string) => {
-    const { line, column } = lineColumn(code, pos);
-    return `${relativePath(file, root)}:${line}:${column}: ${message}`;
-  };
+  const at = (code: string, file: string, pos: number, message: string) => located(relativePath(file, root), code, pos, message);
   return {
     name: PLUGIN_NAME,
     // Before Oxc compiles TS and JSX, so hoisted handlers are copied as written.

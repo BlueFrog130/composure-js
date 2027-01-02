@@ -160,7 +160,7 @@ export function transformHandlers(
     program,
     sites,
     handlers,
-    blocked.map((site) => ({ ...site, why: errorAt(file, code, site.why) })),
+    blocked.map((site) => ({ ...site, why: located(file, code, site.why.pos, site.why.message) })),
   );
   return { code: output.toString(), map: output.generateMap({ hires: true, includeContent: true }), handlers };
 }
@@ -470,14 +470,14 @@ function ownerOf(parents: Node[]): string {
   return names.join(".") || "(module)";
 }
 
-/** An error's message after the place it is about, as `file:line:column`. */
-function errorAt(file: string, code: string, { pos, message }: HandlerTransformError): string {
+/** `message` after the place it is about, `file:line:column: `. */
+export function located(file: string, code: string, pos: number, message: string): string {
   const { line, column } = lineColumn(code, pos);
   return `${file}:${line}:${column}: ${message}`;
 }
 
 /** Line and column from 1, as editors and terminals count. */
-export function lineColumn(code: string, pos: number): { line: number; column: number } {
+function lineColumn(code: string, pos: number): { line: number; column: number } {
   const before = code.slice(0, pos);
   return { line: before.split("\n").length, column: pos - before.lastIndexOf("\n") };
 }
