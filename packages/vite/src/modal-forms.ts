@@ -1,6 +1,6 @@
 // Which Form each `onSubmit` answers (composurejs ADR 0028): a submit is checked against the Form as
 // the running code defines it, so the hoisted handler must know it without a modal being rendered.
-import { declaredFunction, findScope, handlerLeaves, type Node, type Scope, walk } from "./transform.ts";
+import { declaredFunction, findScope, handlerLeaves, type Node, type Scope, walk } from "./scope.ts";
 
 /**
  * The Form of every handler written in the `onSubmit` of a tag with `form={..}`, as source text by

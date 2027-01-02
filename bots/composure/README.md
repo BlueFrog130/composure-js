@@ -103,8 +103,8 @@ server an announcement channel of its own plus the feedback and log channels. Th
      Authorized**.
    - Under Installation, enable both **Guild Install** and **User Install**.
 
-The [deploy workflow](../../.github/workflows/bot.yml) repeats step 5 on every push to main that
-touches the bot, the packages or the guide, and after each release. It needs the repository
+The [deploy workflow](../../.github/workflows/bot.yml) repeats step 5 on every push to main, once
+CI has passed and, for a release, once it is published. It needs the repository
 secrets `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `DISCORD_TOKEN` and
 `DISCORD_APPLICATION_ID`, in a `bot` environment.
 

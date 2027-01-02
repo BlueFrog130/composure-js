@@ -1,0 +1,24 @@
+# Weekly updates. The workflows pin actions to a commit, so this is how they get fixes; Dependabot
+# keeps the version in the comment next to it in step.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    # A release that turns out to be compromised is usually pulled within days.
+    cooldown:
+      default-days: 7
+    groups:
+      # Miniflare runs what wrangler builds, in one version (examples/bot/test/build.test.ts).
+      cloudflare:
+        patterns: ["wrangler", "miniflare", "workerd", "@cloudflare/*"]
+      minor-and-patch:
+        update-types: [minor, patch]

@@ -1,7 +1,7 @@
 // Inline Handlers (ADR 0015). @composurejs/vite hoists every `onClick` / `onSelect` / `onSubmit`
 // written as a function into a module-level `__handler(id, captures, make, where)` and rewrites its
-// site to `ref.bind([values])`; a local function an `on*` prop names is tagged where it is declared,
-// `ref.local(fn, () => [values])`, and its reference made when it renders. Registering happens when the module loads, so every handler a bot's
+// site to `ref.bind([values])`; a local function an `on*` prop names, or a function on a component's
+// own `on*` prop, stays one and is tagged, `ref.local(fn, () => [values])`: its reference is made when it renders. Registering happens when the module loads, so every handler a bot's
 // bundle contains is known before its first click. A `custom_id` is `id:capturedValue:..`.
 import type { APIInteractionDataResolved, APIMessageComponentInteraction, APIModalSubmitInteraction } from "discord-api-types/v10";
 import { decodeValue, encodeValue, FAIL, type Fail, joinFields, prefixOf, splitFields } from "./codec.ts";
@@ -38,6 +38,7 @@ export const SUBMITTED = Symbol("composurejs.form.submitted");
 
 interface Handler {
   readonly id: string;
+  /** The paths read, in custom_id order: `item.id`, or `user?.name` where there may be no `user`. */
   readonly captures: readonly string[];
   readonly where: string;
   make(captures: Record<string, any>): (...args: any[]) => unknown;
@@ -65,10 +66,12 @@ export function __handler(id: string, captures: readonly string[], make: Handler
     const fields = values.map((value, i) => {
       const encoded = encodeValue(value);
       if (encoded === undefined) {
-        const path = captures[i];
+        const path = captures[i]!.replaceAll("?", "");
         const hint =
           typeof value === "function"
-            ? "define it at module scope, where the hoisted handler can reach it"
+            ? LOCAL in value
+              ? `pass it on as the prop itself (onClick={${path}}), since a handler cannot call another`
+              : "define it at module scope, where the hoisted handler can reach it"
             : `capture strings, numbers or booleans (like \`${path}.id\`), or load the rest from an id inside the handler`;
         throw new RenderError(`The handler in ${where} captures \`${path}\`, which is ${describe(value)}; ${hint}`);
       }
@@ -79,11 +82,21 @@ export function __handler(id: string, captures: readonly string[], make: Handler
   return {
     bind,
     /** Tags a local function (`const inc = (c) => ..`) as this handler; its Captures are read when it renders. */
-    local<F extends object>(fn: F, values: () => readonly unknown[]): F {
-      return Object.defineProperty(fn, LOCAL, { value: () => bind(values()), configurable: true });
-    },
+    local: <F extends object>(fn: F, values: () => readonly unknown[]): F => tag(fn, () => bind(values())),
   };
 }
+
+/**
+ * @internal The call @composurejs/vite writes for a function on a component's own `on*` prop that
+ * cannot be a handler (ADR 0036). It may never be one, so only placing it on a tag throws `why`.
+ */
+export function __unhoistable<F extends object>(fn: F, why: string): F {
+  return tag(fn, () => {
+    throw new RenderError(why);
+  });
+}
+
+const tag = <F extends object>(fn: F, value: () => HandlerRef): F => Object.defineProperty(fn, LOCAL, { value, configurable: true });
 
 /** The `custom_id` of a local function the build tagged as a handler; undefined for any other function. */
 export function localRef(fn: object): HandlerRef | undefined {
@@ -96,7 +109,9 @@ const describe = (value: unknown) =>
 /**
  * Gives an Inline Handler a stable id of your choosing: `onClick={named("toggle-role", (c) => ..)}`.
  * Generated ids change when the handler moves or captures something new, turning buttons already
- * sent into "outdated"; name the handlers of messages meant to last (role menus, polls).
+ * sent into "outdated"; name the handlers of messages meant to last (role menus, polls). A handler
+ * that already moved keeps its buttons with the generated id it had, as the build prints it:
+ * `named("_gSRbP8h", (c) => ..)`.
  */
 export function named<F extends (...args: any[]) => unknown>(id: string, handler: F): F {
   void handler;
@@ -133,11 +148,20 @@ export async function dispatchHandler(c: Context<any, any>, customId: string): P
   return (await handler.make(captures)(c, checked ?? extra)) as Output;
 }
 
+/**
+ * Puts a captured value where the handler reads it. A path read with `?.` (`user?.name`) leaves out
+ * the objects that were not there either, so `user?.name.trim()` still stops at `user`.
+ */
 function setPath(target: Record<string, unknown>, path: string, value: unknown): void {
   const keys = path.split(".");
+  const last = keys.pop()!;
   let at = target;
-  for (const key of keys.slice(0, -1)) at = (at[key] ??= {}) as Record<string, unknown>;
-  at[keys[keys.length - 1]!] = value;
+  for (const key of keys) {
+    const name = key.replace("?", "");
+    if (value === undefined && name !== key && !at[name]) return;
+    at = (at[name] ??= {}) as Record<string, unknown>;
+  }
+  at[last] = value;
 }
 
 interface Submitted {

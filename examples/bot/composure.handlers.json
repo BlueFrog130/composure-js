@@ -5,17 +5,20 @@
       "owner",
       "count",
       "step"
-    ]
+    ],
+    "hash": "3CHMTi3G"
   },
   "_MlAe132": {
     "where": "src/counter.tsx: Counter",
     "captures": [
       "owner"
-    ]
+    ],
+    "hash": "9xfn-nLm"
   },
   "_jtormvn": {
     "where": "src/app.tsx: Feedback",
-    "captures": []
+    "captures": [],
+    "hash": "Xbpk0f9L"
   },
   "poll-no": {
     "where": "src/app.tsx: poll.handler",
