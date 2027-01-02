@@ -6,7 +6,7 @@ import { basename, dirname, join, relative, resolve } from "node:path";
 import { cancel, confirm, intro, isCancel, log, note, outro, select, spinner, text } from "@clack/prompts";
 import { Command, CommanderError, Option } from "commander";
 import pkg from "../package.json" with { type: "json" };
-import { type DevIds, generate, type Template, TEMPLATES, type Versions } from "./templates.ts";
+import { type DevIds, generate, installLink, packageManagerOf, runScript, type Template, TEMPLATES, type Versions } from "./templates.ts";
 
 export interface CreateOptions {
   template?: Template;
@@ -124,7 +124,8 @@ async function create(dirArg: string | undefined, options: CreateOptions, env: E
     if (id) dev[key] = id;
   }
 
-  const files = generate(template, name, env.versions, dev);
+  const pm = packageManagerOf(env.userAgent);
+  const files = generate(template, name, env.versions, dev, pm);
   for (const [path, content] of Object.entries(files)) {
     const file = join(target, path);
     mkdirSync(dirname(file), { recursive: true });
@@ -132,7 +133,6 @@ async function create(dirArg: string | undefined, options: CreateOptions, env: E
   }
   log.success(`Created ${name} for ${TEMPLATES[template].label} in ${relative(env.cwd, target) || "."}`);
 
-  const pm = env.userAgent?.split("/")[0] ?? "npm";
   let install = options.install !== false;
   if (install && ask) {
     const answer = await confirm({ message: `Install dependencies with ${pm}?`, initialValue: true });
@@ -152,7 +152,6 @@ async function create(dirArg: string | undefined, options: CreateOptions, env: E
     }
   }
 
-  const run = pm === "npm" ? "npm run" : pm;
   const cd = relative(env.cwd, target);
   note(
     [
@@ -160,10 +159,12 @@ async function create(dirArg: string | undefined, options: CreateOptions, env: E
       ...(installed ? [] : [`${pm} install`]),
       "cp .env.example .env.local    # then fill in the Dev Application's",
       ...(dev.application && dev.guild ? [] : ["# and fill dev in vite.config.ts (see README.md)"]),
-      `${run} dev              # tunnel, dev Sync, and the bot`,
+      `${runScript(pm, "dev")}    # tunnel, dev Sync, and the bot`,
     ].join("\n"),
     "Next steps",
   );
+  // Outside the box, whose border would cut the link when it wraps.
+  if (dev.application) log.info(`Add the Dev Application's bot to your test server:\n${installLink(dev.application)}`);
   outro("Happy hacking!");
   return 0;
 }

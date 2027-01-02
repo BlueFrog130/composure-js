@@ -26,12 +26,28 @@ export interface DevIds {
   guild?: string;
 }
 
+/** The package managers a bot can be created with, and how each runs a dependency's command. */
+const EXEC = { npm: "npx", pnpm: "pnpm exec", yarn: "yarn", bun: "bunx" } as const;
+export type PackageManager = keyof typeof EXEC;
+
+/** The package manager that ran us, from `npm_config_user_agent` (`pnpm/12.8.0 node/..`); npm when it is none of ours. */
+export function packageManagerOf(userAgent: string | undefined): PackageManager {
+  const name = userAgent?.split("/")[0] ?? "";
+  return name in EXEC ? (name as PackageManager) : "npm";
+}
+
+/** A package script's command. Always with `run`: `pnpm deploy`, `bun test` and `bun build` are commands of their own. */
+export const runScript = (pm: PackageManager, script: string) => `${pm} run ${script}`;
+
+/** The link that adds an application's bot and its Commands to a server. */
+export const installLink = (applicationId: string) => `https://discord.com/oauth2/authorize?client_id=${applicationId}&scope=bot+applications.commands`;
+
 export type Files = Record<string, string>;
 
 const json = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`;
 
-/** Every file of a new bot named `name` for `template`. */
-export function generate(template: Template, name: string, versions: Versions, dev: DevIds = {}): Files {
+/** Every file of a new bot named `name` for `template`; its texts give `pm`'s commands. */
+export function generate(template: Template, name: string, versions: Versions, dev: DevIds = {}, pm: PackageManager = "npm"): Files {
   const files: Files = {
     "package.json": json(packageJson(template, name, versions)),
     "tsconfig.json": json({
@@ -51,7 +67,8 @@ export function generate(template: Template, name: string, versions: Versions, d
         skipLibCheck: true,
         noEmit: true,
       },
-      include: ["src", "test", "*.config.ts"],
+      // worker-configuration.d.ts: what `wrangler types` writes.
+      include: ["src", "test", "*.config.ts", ...(template === "cloudflare" ? ["worker-configuration.d.ts"] : [])],
     }),
     "vite.config.ts": viteConfig(template, dev),
     "vitest.config.ts": `// Tests compile Inline Handlers like the build, without the platform plugins.
@@ -60,12 +77,12 @@ import { defineConfig } from "vitest/config"
 
 export default defineConfig({ plugins: [composure()] })
 `,
-    "src/app.tsx": APP,
+    "src/app.tsx": app(template, pm),
     "src/counter.tsx": COUNTER,
     "test/app.test.ts": TEST,
     ".gitignore": ["node_modules/", "dist/", ".env", ".env.*", "!.env.example", ".dev.vars*", ".wrangler/", ""].join("\n"),
-    ".env.example": ENV_EXAMPLE,
-    "README.md": readme(template, name),
+    ".env.example": envExample(template, pm),
+    "README.md": readme(template, name, dev, pm),
     ...entry(template, name),
   };
   return files;
@@ -162,9 +179,43 @@ allowBuilds:
   workerd: true
 `;
 
-const APP = `import { App, command, option } from "composurejs"
+/** How to type `c.env`, as a comment to uncomment. */
+const BINDINGS: Record<"worker" | "server", (pm: PackageManager) => string> = {
+  worker: (pm) => `// c.env holds the Worker's bindings and secrets. To type it, add a binding to wrangler.jsonc, run
+// \`${EXEC[pm]} wrangler types\` (and again when the bindings change), and define the Commands that
+// use it with a factory:
+//
+//   import { createFactory } from "composurejs"
+//   const bot = createFactory<{ Bindings: Env }>()
+//
+//   export const hits = bot.command({
+//     name: "hits",
+//     description: "Count this command's uses",
+//     handler: async (c) => {
+//       const hits = Number(await c.env.KV.get("hits")) + 1
+//       await c.env.KV.put("hits", String(hits))
+//       return \`Used \${hits} times\`
+//     },
+//   })
+//
+// Then start the App with new App<{ Bindings: Env }>().
+`,
+  server: () => `// c.env is process.env. To type the variables the bot reads, define the Commands that use them with a
+// factory:
+//
+//   import { createFactory } from "composurejs"
+//   const bot = createFactory<{ Bindings: { GREETING: string } }>()
+//
+//   export const hello = bot.command({ name: "hello", description: "Say hello", handler: (c) => c.env.GREETING })
+//
+// Then start the App with new App<{ Bindings: { GREETING: string } }>().
+`,
+};
+
+const app = (template: Template, pm: PackageManager) => `import { App, command, option } from "composurejs"
 import { counter } from "./counter.tsx"
 
+${BINDINGS[template === "cloudflare" ? "worker" : "server"](pm)}
 export const ping = command({
   name: "ping",
   description: "Check the bot is alive",
@@ -231,26 +282,31 @@ test("/counter updates in place for its owner", async () => {
 
 // Vite (and, for Workers, @cloudflare/vite-plugin) loads .env.local in `vite dev`; `composure sync`
 // reads .env.production.local over it (ADR 0031).
-const ENV_EXAMPLE = `# Copy to .env.local for your Dev Application (read by \`pnpm dev\`) and to .env.production.local
-# for production (read by \`pnpm sync\`, and \`pnpm start\` on a server), then fill each in. Never commit them.
+const envExample = (template: Template, pm: PackageManager) => `# Copy to .env.local for your Dev Application (read by \`${runScript(pm, "dev")}\`) and to
+# .env.production.local for production (read by \`${runScript(pm, "sync")}\`${template === "cloudflare" ? "" : ` and \`${runScript(pm, "start")}\``}), then fill each in.
+# Never commit them.
 # Developer Portal → General Information → Public Key.
 DISCORD_PUBLIC_KEY=
 # Developer Portal → Bot → Token. Used by c.bot, \`composure sync\` and the Dev Loop.
 DISCORD_TOKEN=
 # Optional, .env.local only: a named Cloudflare Tunnel's token, for dev: { tunnel: { name, hostname } }
-# in vite.config.ts. Without it \`pnpm dev\` opens a quick tunnel.
+# in vite.config.ts. Without it \`${runScript(pm, "dev")}\` opens a quick tunnel.
 # CLOUDFLARE_TUNNEL_TOKEN=
 `;
 
-function readme(template: Template, name: string): string {
-  const run = template === "cloudflare" ? "pnpm build && pnpm wrangler secret put DISCORD_PUBLIC_KEY && pnpm deploy" : "pnpm build && pnpm start   # reads .env.production.local";
+function readme(template: Template, name: string, dev: DevIds, pm: PackageManager): string {
+  const run = (script: string) => runScript(pm, script);
+  const exec = EXEC[pm];
+  const numbered = (steps: string[]) => steps.map((step, i) => `${i + 1}. ${step}`).join("\n");
   return `# ${name}
 
 A Discord bot built with [composurejs](https://github.com/BlueFrog130/composure-js) on ${TEMPLATES[template].label}.
 
 ## Develop
 
-1. Create a separate **Dev Application** in the [Developer Portal](https://discord.com/developers/applications) and add its bot to a test server.
+1. Create an application for development, your **Dev Application**, in the [Developer Portal](https://discord.com/developers/applications). Keep it separate from the one you deploy. Add its bot to a test server by opening this link${dev.application ? "" : " with its Application ID"}:
+
+   ${dev.application ? `<${installLink(dev.application)}>` : `\`${installLink("<Application ID>")}\``}
 2. \`cp .env.example .env.local\` and fill it in with the Dev Application's public key and bot token.
 3. In \`vite.config.ts\`, \`dev\` holds the Dev Application's id and your test server's (the dev guild's) id. If you skipped those questions, fill them in:
 
@@ -258,20 +314,50 @@ A Discord bot built with [composurejs](https://github.com/BlueFrog130/composure-
    composure({ dev: { application: "<id>", guild: "<id>" } })
    \`\`\`
 
-   \`application\`: Developer Portal → General Information → Application ID. \`guild\`: turn on Developer Mode in Discord, right-click the server → Copy Server ID. They are ids, not secrets: commit them. Without \`application\`, \`pnpm dev\` prints the URL to set by hand; without \`guild\`, Commands are not synced in dev.
-4. \`pnpm dev\`: serves the bot, opens a tunnel, points the Dev Application's Interactions Endpoint URL at it, and syncs Commands to the dev guild on every change.
+   \`application\`: Developer Portal → General Information → Application ID. \`guild\`: turn on Developer Mode in Discord, right-click the server → Copy Server ID. They are ids, not secrets: commit them. Without \`application\`, \`${run("dev")}\` prints the URL to set by hand; without \`guild\`, Commands are not synced in dev.
+4. \`${run("dev")}\`: serves the bot, opens a tunnel, points the Dev Application's Interactions Endpoint URL at it, and syncs Commands to the dev guild on every change.
+5. Type \`/ping\` in your test server. No answer? \`${exec} composure doctor --mode development\` checks the setup and says what to fix.
 
-\`pnpm test\` runs the tests; they never reach Discord.
+\`${run("test")}\` runs the tests; they never reach Discord. \`${run("typecheck")}\` checks the types.
 
 ## Deploy
 
-\`cp .env.example .env.production.local\` and fill it in with the production application's public key and bot token${template === "cloudflare" ? " (`pnpm sync` reads it; the Worker gets its secrets from `wrangler secret put`)" : ""}.
+The first time, in this order:
 
-\`\`\`sh
-${run}
-pnpm sync   # make Discord's global Commands match the code (asks before applying)
-\`\`\`
+${numbered(deploySteps(template, name, pm))}
 
-\`pnpm build\` writes \`composure.handlers.json\`, the handler ids your buttons use: commit it. A build in CI fails when a change would make buttons already sent answer "This message is outdated.".
+No answer? \`${exec} composure doctor\` checks production's setup and says what to fix.${template === "cloudflare" ? ` \`${exec} wrangler tail\` shows the Worker's log.` : ""}
+
+After that, ${template === "cloudflare" ? `\`${run("deploy")}\` deploys a change` : `\`${run("build")}\` and restart the server to deploy a change`}. Run \`${run("sync")}\` too when Commands changed.
+
+\`${run("build")}\` writes \`composure.handlers.json\`, the handler ids your buttons use: commit it. A build in CI fails when a change would make buttons already sent answer "This message is outdated.".
 `;
+}
+
+/** The first deploy, from no production application to an answering \`/ping\`. */
+function deploySteps(template: Template, name: string, pm: PackageManager): string[] {
+  const run = (script: string) => runScript(pm, script);
+  const exec = EXEC[pm];
+  const host = template === "cloudflare" ? `https://${name}.<your subdomain>.workers.dev` : "https://<your host>";
+  const platform =
+    template === "cloudflare"
+      ? [
+          `\`${exec} wrangler login\` signs in to Cloudflare; a free account is enough.`,
+          `\`${exec} wrangler secret bulk .env.production.local\` gives the Worker both secrets. Say yes when it asks to create the Worker. Run it again when a secret changes.`,
+          `\`${run("deploy")}\` builds and deploys, and prints the Worker's URL: \`${host}\`.`,
+        ]
+      : [
+          `\`${run("build")}\` writes the whole bot to \`dist/index.js\`, dependencies included.`,
+          `Put \`package.json\`, \`dist/\` and \`.env.production.local\` on your server and \`${run("start")}\` there. If your host has its own settings for environment variables, set the two there instead of sending the file. The bot listens on \`PORT\`, or 3000, and answers \`GET /health\`.`,
+          "Discord only calls an https URL: use the one your host gives you, or put a reverse proxy with a certificate (Caddy, nginx) in front of that port.",
+        ];
+  return [
+    "Create the production application in the [Developer Portal](https://discord.com/developers/applications), next to the Dev Application.",
+    `\`cp .env.example .env.production.local\` and fill it in with the production application's public key and bot token.${template === "cloudflare" ? " The commands below read it; the Worker never does." : ""}`,
+    ...platform,
+    `\`${exec} composure endpoint ${host}/interactions\` tells Discord where the bot is: it shows the application and sets its Interactions Endpoint URL once you confirm. The bot must be running, because Discord checks.`,
+    `Add the bot to a server by opening this link with the production Application ID:\n\n   \`${installLink("<Application ID>")}\``,
+    `\`${run("sync")}\` shows how Discord's Commands differ from the code, and makes them match once you confirm.`,
+    "Type `/ping`.",
+  ];
 }
