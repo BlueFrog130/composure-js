@@ -9,8 +9,8 @@ import { ACCESSORY, INPUTS, SELECTS } from "./tags.ts";
 export { ACCESSORY, INPUTS, SELECTS };
 
 /**
- * Every built-in tag (the PascalCase exports of `composurejs/components`). Like the table below, marked
- * pure where bundlers see possible side effects: core uses only the two lists above.
+ * Every built-in tag (the PascalCase exports of `composurejs`). Like the table below, marked pure
+ * where bundlers see possible side effects: core uses only the lists above.
  */
 export const TAGS: readonly string[] = /* @__PURE__ */ [
   "Message",
@@ -105,7 +105,8 @@ export interface PlacementOptions {
   load?: ((path: string) => AstNode | undefined) | undefined;
 }
 
-const SOURCES = new Set(["composurejs", "composurejs/components"]);
+/** The package the built-in tags come from. */
+const COMPOSUREJS = "composurejs";
 // `parent` is the cycle ESLint adds; the rest are positions and types.
 const SKIP = new Set(["parent", "loc", "range", "start", "end", "tokens", "comments", "typeAnnotation", "returnType", "typeParameters", "typeArguments"]);
 const FUNCTIONS = new Set(["ArrowFunctionExpression", "FunctionExpression", "FunctionDeclaration"]);
@@ -156,12 +157,12 @@ interface Props {
 
 /**
  * Finds built-in tags that end up directly inside a parent that cannot hold them, in one module.
- * Tags count when imported from `composurejs` or `composurejs/components` (renamed, or as a
- * namespace). Children are followed through fragments, `&&` / `||` / `??`, `? :`, arrays and
- * `.map(..)` callbacks, and through function components (ADR 0032): the parents a function
- * component puts its children in, and what it renders at its top. Function components are followed
- * in the module and, with `load`, through relative imports and re-exports. Anything else (a
- * variable, a package's component) is left to the render walk.
+ * Tags count when imported from `composurejs` (renamed, or as a namespace). Children are followed
+ * through fragments, `&&` / `||` / `??`, `? :`, arrays and `.map(..)` callbacks, and through
+ * function components (ADR 0032): the parents a function component puts its children in, and what
+ * it renders at its top. Function components are followed in the module and, with `load`, through
+ * relative imports and re-exports. Anything else (a variable, a package's component) is left to the
+ * render walk.
  */
 export function checkPlacement(program: AstNode, options: PlacementOptions = {}): PlacementProblem[] {
   const { load } = options;
@@ -182,7 +183,7 @@ export function checkPlacement(program: AstNode, options: PlacementOptions = {})
   };
 
   const resolveImport = (from: Module, source: string, name: string, seen: Set<string>): Resolved | undefined => {
-    if (SOURCES.has(source)) return TAGS.includes(name) ? { kind: "tag", tag: name } : undefined;
+    if (source === COMPOSUREJS) return TAGS.includes(name) ? { kind: "tag", tag: name } : undefined;
     const module = moduleAt(from, source);
     return module && resolveExport(module, name, seen);
   };
@@ -238,7 +239,7 @@ export function checkPlacement(program: AstNode, options: PlacementOptions = {})
       written = `${name.object.name}.${property}`;
       if (binding?.kind === "tags") resolved = TAGS.includes(property) ? { kind: "tag", tag: property } : undefined;
       else if (binding?.kind === "import" && binding.name === "*") {
-        const target = SOURCES.has(binding.source) ? undefined : moduleAt(binding.module, binding.source);
+        const target = binding.source === COMPOSUREJS ? undefined : moduleAt(binding.module, binding.source);
         resolved = target && resolveExport(target, property, new Set());
       }
     } else return undefined;
@@ -389,11 +390,11 @@ function moduleOf(program: AstNode, file: string | undefined): Module {
       if (s.importKind === "type") continue;
       for (const spec of s.specifiers as AstNode[]) {
         const local: string = spec.local.name;
-        if (spec.type === "ImportNamespaceSpecifier") bindings.set(local, SOURCES.has(source) ? { kind: "tags" } : { kind: "import", source, name: "*", module });
+        if (spec.type === "ImportNamespaceSpecifier") bindings.set(local, source === COMPOSUREJS ? { kind: "tags" } : { kind: "import", source, name: "*", module });
         else if (spec.type === "ImportDefaultSpecifier") bindings.set(local, { kind: "import", source, name: "default", module });
         else if (spec.importKind !== "type") {
           const imported = nameOf(spec.imported);
-          if (!SOURCES.has(source)) bindings.set(local, { kind: "import", source, name: imported, module });
+          if (source !== COMPOSUREJS) bindings.set(local, { kind: "import", source, name: imported, module });
           else if (TAGS.includes(imported)) bindings.set(local, { kind: "tag", tag: imported });
         }
       }

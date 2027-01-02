@@ -58,7 +58,7 @@ describe("checkPlacement", () => {
 
   test("renamed and namespace imports count; other tags, components and variables do not", () => {
     expect(check(`const v = <C.Row><C.Text>a</C.Text></C.Row>`, 'import * as C from "composurejs"\n')).toEqual(["<Text> cannot go inside <Row> @ <C.Text>a</C.Text>"]);
-    expect(check(`const v = <R><T>a</T></R>`, 'import { Row as R } from "composurejs/components"\nimport { Text as T } from "composurejs"\n')).toEqual([
+    expect(check(`const v = <R><T>a</T></R>`, 'import { Row as R } from "composurejs"\nimport { Text as T } from "composurejs"\n')).toEqual([
       "<Text> cannot go inside <Row> @ <T>a</T>",
     ]);
     expect(check(`const v = <Row><Text>a</Text></Row>`, 'import { Row, Text } from "./my-components"\n')).toEqual([]);

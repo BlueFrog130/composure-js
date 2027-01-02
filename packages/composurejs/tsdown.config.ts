@@ -8,7 +8,6 @@ export default defineConfig({
     index: "src/index.ts",
     "jsx-runtime": "src/jsx-runtime.ts",
     "jsx-dev-runtime": "src/jsx-dev-runtime.ts",
-    components: "src/components.ts",
     placement: "src/placement.ts",
     "rest/index": "src/rest/index.ts",
     sync: "src/sync.ts",

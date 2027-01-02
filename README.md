@@ -136,7 +136,7 @@ It is a TypeScript port of the ideas in [composure-rs](https://github.com/BlueFr
 
 | Path | What |
 |---|---|
-| `packages/composurejs` | Core and subpaths: `/jsx-runtime`, `/components`, `/testing`, `/rest`, `/sync`, `/placement` |
+| `packages/composurejs` | Core and subpaths: `/jsx-runtime`, `/testing`, `/rest`, `/sync`, `/placement` |
 | `packages/vite` | `composure()` (inline handlers, the dev loop), `server()` (the Default Server) |
 | `packages/cli` | `composure sync` (also a library) |
 | `packages/eslint-plugin` | The `placement` rule |
