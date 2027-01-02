@@ -1,10 +1,13 @@
 import { type App, internals } from "../app.ts";
 import { type Interaction, type InteractionResponse, MessageFlags } from "../discord.ts";
-import { handleInteraction } from "../pipeline.ts";
+import type { EventContext } from "../events.ts";
+import { handleInteraction, runWork } from "../pipeline.ts";
+import type { Json } from "../response.ts";
 import type { Transport } from "../transport.ts";
-import type { BindingsOf, DataOf, Env, Platform } from "../types.ts";
-import { type Buildable, type Chosen, component, type ComponentBuilder, modalSubmit, type ModalSubmitBuilder, type SubmittedValue } from "./builders.ts";
+import type { BindingsOf, DataOf, Env, MaybePromise, Platform } from "../types.ts";
+import { type Buildable, type Chosen, component, type ComponentBuilder, modalSubmit, inputName, type ModalSubmitBuilder, type SubmittedValue } from "./builders.ts";
 import { TestKey } from "./key.ts";
+import { asSource, type Exchange, messagesAfter, recordExchanges, shownBy } from "./messages.ts";
 import { MockTransport, type RecordedFile, type RecordedRequest } from "./transport.ts";
 
 /** Background Work held until the test runs it. */
@@ -36,29 +39,34 @@ export interface AnswerOptions<E extends Env> {
 
 let sharedKey: Promise<TestKey> | undefined;
 
-/** Runs the App on `interaction` the way a platform does: signed request, full pipeline. */
-export async function answer<E extends Env>(app: App<E>, interaction: Interaction | Buildable, options: AnswerOptions<E> = {}): Promise<TestResponse> {
+/** What the App runs with in a test: the test's Credentials, and a Transport whose requests are recorded. */
+async function setup<E extends Env>(app: App<E>, options: AnswerOptions<E>) {
   const key = await (sharedKey ??= TestKey.generate());
   const env = (options.env ?? {}) as BindingsOf<E>;
-  const payload = "build" in interaction ? interaction.build() : interaction;
-  const request = await key.request(JSON.stringify(payload));
   const data = "data" in options ? (options.data as DataOf<E>) : await internals(app).loadData(env);
-  const mock = options.transport instanceof MockTransport ? options.transport : options.transport ? undefined : new MockTransport();
-  const platform = options.platform ?? new TestPlatform();
-  const response = await handleInteraction(app, request, {
+  const { transport = new MockTransport(), platform = new TestPlatform() } = options;
+  const mock = transport instanceof MockTransport ? transport : undefined;
+  const exchanges: Exchange[] = [];
+  const handle = {
     credentials: { publicKey: key.publicKey, token: "test-bot-token" },
     env,
     data,
     platform,
-    transport: mock?.fetch ?? (options.transport as Transport),
-  });
-  // A 202 means the answer went through the callback endpoint (it carried files).
-  const callback = response.status === 202 ? mock?.requests.findLast((r) => r.path.endsWith("/callback")) : undefined;
-  const res = callback ? TestResponse.of(202, callback.json as InteractionResponse, callback.files, payload) : await TestResponse.from(response, payload);
-  return res.withRuntime(mock, platform);
+    transport: recordExchanges(mock?.fetch ?? (transport as Transport), exchanges),
+  };
+  return { key, mock, platform, exchanges, handle };
 }
 
-type Json = Record<string, unknown>;
+/** Runs the App on `interaction` the way a platform does: signed request, full pipeline. */
+export async function answer<E extends Env>(app: App<E>, interaction: Interaction | Buildable, options: AnswerOptions<E> = {}): Promise<TestResponse> {
+  const { key, mock, platform, exchanges, handle } = await setup(app, options);
+  const payload = "build" in interaction ? interaction.build() : interaction;
+  const response = await handleInteraction(app, await key.request(JSON.stringify(payload)), handle);
+  // A 202 means the answer went through the callback endpoint (it carried files).
+  const callback = response.status === 202 ? exchanges.find(({ request }) => request.path.endsWith("/callback"))?.request : undefined;
+  const res = callback ? TestResponse.of(202, callback.json as InteractionResponse, callback.files, payload) : await TestResponse.from(response, payload);
+  return res.withRuntime(mock, platform, exchanges);
+}
 
 /** An HTTP answer with helpers for what Discord would show. */
 export class TestResponse {
@@ -78,26 +86,46 @@ export class TestResponse {
     return new TestResponse(response.status, isJson && text ? (JSON.parse(text) as InteractionResponse) : undefined, [], interaction);
   }
 
-  #transport: MockTransport | undefined;
-  #platform: Platform | undefined;
+  #runtime: Runtime = { mock: undefined, platform: undefined, exchanges: [] };
 
   /** @internal */
-  withRuntime(transport: MockTransport | undefined, platform: Platform): this {
-    this.#transport = transport;
-    this.#platform = platform;
+  withRuntime(mock: MockTransport | undefined, platform: Platform | undefined, exchanges: readonly Exchange[]): this {
+    this.#runtime = { mock, platform, exchanges };
     return this;
   }
 
   /** The MockTransport the App sent REST requests through (unless the test passed its own Transport). */
   get transport(): MockTransport {
-    if (!this.#transport) throw new Error("This answer used the Transport the test passed in");
-    return this.#transport;
+    const { mock } = this.#runtime;
+    if (!mock) throw new Error("This answer used the Transport the test passed in");
+    return mock;
   }
 
   /** Runs the Background Work (deferred edits, follow-ups) and returns every REST request sent so far. */
-  async settle(): Promise<RecordedRequest[]> {
-    if (this.#platform instanceof TestPlatform) await this.#platform.runBackground();
-    return this.transport.requests;
+  settle(): Promise<RecordedRequest[]> {
+    return requestsAfter(this.#runtime);
+  }
+
+  /**
+   * Runs the Background Work and returns the message the user has last: the edited original, a
+   * follow-up, or the clicked message as it is now. Its buttons, selects and text work as an
+   * answer's: `answer(app, (await res.final()).click("Undo"))`. With several, see {@link messages}.
+   */
+  async final(): Promise<TestResponse> {
+    const last = (await this.messages()).at(-1);
+    if (!last) throw new Error(`This answer leaves no message (type ${String(this.type)}, status ${this.status}): it was deleted, still shows its loading state, or was never one`);
+    return last;
+  }
+
+  /**
+   * Runs the Background Work and returns every message this Interaction leaves: the original (or
+   * the clicked message) and the follow-ups, the last one sent or edited at the end.
+   */
+  async messages(): Promise<TestResponse[]> {
+    const { mock, platform, exchanges } = this.#runtime;
+    await this.settle();
+    const sent = await messagesAfter(this.body, this.files, this.interaction, exchanges);
+    return sent.map(({ data, files }) => TestResponse.of(200, { type: 4, data } as InteractionResponse, [...files], this.interaction).withRuntime(mock, platform, []));
   }
 
   static of(status: number, body: InteractionResponse | undefined, files: RecordedFile[] = [], interaction?: Interaction): TestResponse {
@@ -141,7 +169,8 @@ export class TestResponse {
   /** The message's text: its `content`, or every Text Display in order, joined by newlines. */
   get text(): string | undefined {
     const content = this.data?.content;
-    if (typeof content === "string") return content;
+    // A View's message has empty content.
+    if (typeof content === "string" && content) return content;
     const texts = this.allComponents.filter((c) => c.type === 10).map((c) => c.content as string);
     return texts.length > 0 ? texts.join("\n") : undefined;
   }
@@ -170,31 +199,23 @@ export class TestResponse {
       .onMessage(this.#message());
   }
 
-  /** Submitting the modal this response opens, with values by input `custom_id`. */
+  /**
+   * Submitting the modal this response opens, with values by input name. As from Discord, every
+   * input is sent: one left out of `values` has what the modal prefills, or is empty. Selected ids
+   * are resolved to a plain user, role or channel; `.users(name, [..])` and `.roles(..)` say more.
+   */
   submit(values: Record<string, SubmittedValue> = {}): ModalSubmitBuilder {
     if (this.type !== 9) throw new Error(`submit() needs a modal response (type 9), this is type ${String(this.type)}`);
-    // By input name; a Form Field's custom_id adds how it decodes after "~".
-    const inputs = new Map(
-      this.allComponents
-
-        .map((c) => c.custom_id)
-        .filter((id): id is string => typeof id === "string")
-        .map((id) => [id.split("~")[0]!, id]),
-    );
+    const inputs = new Map(this.allComponents.flatMap((c) => (typeof c.custom_id === "string" ? [[inputName(c.custom_id), c]] : [])));
+    for (const name in values) if (!inputs.has(name)) throw new Error(`The modal has no input "${name}"; inputs: ${[...inputs.keys()].join(", ")}`);
     const builder = modalSubmit(this.data!.custom_id as string);
-    for (const [name, value] of Object.entries(values)) {
-      const id = inputs.get(name);
-      if (!id) throw new Error(`The modal has no input "${name}"; inputs: ${[...inputs.keys()].join(", ")}`);
-      builder.field(id, value);
-    }
+    for (const [name, input] of inputs) builder.input(input, values[name]);
     const message = (this.interaction as { message?: Json } | undefined)?.message;
     return message ? builder.onMessage(message) : builder;
   }
 
   #message(): Json {
-    // An update cannot change whether a message is ephemeral, and leaves the flag out.
-    const before = this.type === 7 ? (this.interaction as { message?: { flags?: number } } | undefined)?.message?.flags : undefined;
-    return { components: this.components, flags: this.flags | ((before ?? 0) & MessageFlags.Ephemeral) };
+    return asSource(shownBy(this.body, this.interaction) ?? {});
   }
 
   /** The component with this `custom_id`, if any. */
@@ -220,19 +241,35 @@ export interface EventResult {
 
 /** Delivers a signed Webhook Event to the App's events path and runs its handler. */
 export async function sendEvent<E extends Env>(app: App<E>, body: unknown, options: AnswerOptions<E> & { path?: string } = {}): Promise<EventResult> {
-  const key = await (sharedKey ??= TestKey.generate());
-  const env = (options.env ?? {}) as BindingsOf<E>;
+  const { key, handle, ...rest } = await setup(app, options);
   const request = await key.request(JSON.stringify(body), { url: `https://bot.test${options.path ?? "/events"}` });
-  const data = "data" in options ? (options.data as DataOf<E>) : await internals(app).loadData(env);
-  const mock = options.transport instanceof MockTransport ? options.transport : new MockTransport();
-  const platform = options.platform ?? new TestPlatform();
-  const response = await handleInteraction(app, request, {
-    credentials: { publicKey: key.publicKey, token: "test-bot-token" },
-    env,
-    data,
-    platform,
-    transport: mock.fetch,
-  });
+  const { status } = await handleInteraction(app, request, handle);
+  return { status, requests: await requestsAfter(rest) };
+}
+
+/**
+ * Runs `fn` as `app.run` does, and its Background Work, with the Transport and Bot Data of a test:
+ * hand it the function your `scheduled` handler or timer runs. A failure rejects.
+ */
+export async function runApp<E extends Env, T>(
+  app: App<E>,
+  fn: (c: EventContext<E>) => MaybePromise<T>,
+  options: AnswerOptions<E> = {},
+): Promise<{ result: T; requests: RecordedRequest[] }> {
+  const { handle, ...rest } = await setup(app, options);
+  const result = await runWork(app, handle, fn);
+  return { result, requests: await requestsAfter(rest) };
+}
+
+/** Runs the Background Work, and returns every REST request sent by then. */
+async function requestsAfter({ mock, platform, exchanges }: Runtime): Promise<RecordedRequest[]> {
   if (platform instanceof TestPlatform) await platform.runBackground();
-  return { status: response.status, requests: mock.requests };
+  return mock?.requests ?? exchanges.map(({ request }) => request);
+}
+
+interface Runtime {
+  /** Set unless the test passed its own Transport. */
+  mock: MockTransport | undefined;
+  platform: Platform | undefined;
+  exchanges: readonly Exchange[];
 }

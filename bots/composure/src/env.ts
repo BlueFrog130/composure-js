@@ -71,7 +71,7 @@ export function readConfig(vars: Record<string, unknown>): Config {
   };
 }
 
-/** The App's `data` loader, also used by the cron trigger. */
+/** The App's `data` loader. */
 export function loadData(env: Bindings): Data {
   return { config: readConfig(env as unknown as Record<string, unknown>), store: env.KV, http: fetchTransport };
 }

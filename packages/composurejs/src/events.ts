@@ -53,7 +53,7 @@ export interface EventContextInit<E extends Env> {
   rest: RestOptions;
 }
 
-/** What an Event Handler receives besides the event, and every handler's `c` has too: the Env, Bot Data and the Bot Client. */
+/** What an Event Handler receives besides the event, and `app.run`'s work; every handler's `c` has it too: the Env, Bot Data and the Bot Client. */
 export class EventContext<E extends Env = RegisteredEnv> {
   /** Platform bindings, secrets and vars. */
   readonly env: BindingsOf<E>;
@@ -61,7 +61,7 @@ export class EventContext<E extends Env = RegisteredEnv> {
   readonly data: DataOf<E>;
   /**
    * Structured logging with the Interaction's fields (id, type, Command or handler, guild, user) or
-   * the event's type on every entry: `c.log.info({ msg: "Role granted", roleId })`.
+   * the event's type on every entry (none in `app.run`): `c.log.info({ msg: "Role granted", roleId })`.
    */
   readonly log: Logger;
   readonly #init: EventContextInit<E>;

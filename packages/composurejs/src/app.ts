@@ -6,11 +6,11 @@ import { type Credentials, credentialsFromEnv } from "./credentials.ts";
 import { routeKey } from "./codec.ts";
 import { raceTimer, TIMED_OUT } from "./defer.ts";
 import { AppConfigError } from "./errors.ts";
-import type { EventHandler } from "./events.ts";
+import type { EventContext, EventHandler } from "./events.ts";
 import { allowedMentions } from "./jsx/render.ts";
 import { createLogger, defaultLogger, type Logger, type LoggerOptions, serializeError } from "./log.ts";
 import type { Middleware } from "./middleware.ts";
-import { handleInteraction, serverError } from "./pipeline.ts";
+import { handleInteraction, type HandleOptions, runWork, serverError } from "./pipeline.ts";
 import type { Output } from "./response.ts";
 import { fetchTransport, type Transport } from "./transport.ts";
 import type { BindingsOf, DataOf, Env, MaybePromise, Platform, RegisteredEnv } from "./types.ts";
@@ -193,20 +193,39 @@ export class App<E extends Env = RegisteredEnv> {
   /** Answers one platform request: verify, parse, dispatch, render (ADR 0007). */
   readonly fetch = async (request: Request, env?: BindingsOf<E>, platform?: Platform): Promise<Response> => {
     const receivedAt = Date.now();
-    const bindings = (env ?? {}) as BindingsOf<E>;
     try {
-      return await handleInteraction(this, request, {
-        credentials: () => this.#loadCredentials(bindings, platform),
-        loadData: () => this.#data.get("data", () => this.#loadData(bindings), this.#options.loadTimeout, platform),
-        env: bindings,
-        platform,
-        receivedAt,
-      });
+      return await handleInteraction(this, request, { ...this.#loaders((env ?? {}) as BindingsOf<E>, platform), receivedAt });
     } catch (error) {
       this.#log().error({ msg: "Answering the request failed", error: serializeError(error) });
       return serverError();
     }
   };
+
+  /**
+   * Runs `fn` outside any request, for scheduled work: a cron trigger, a timer, a queue. Its `c` is
+   * the one Webhook Events get (`c.env`, `c.data`, `c.log`, `c.bot`, `c.waitUntil`), with this App's
+   * Logger, Transport and REST options, and the Credentials and Bot Data its requests share.
+   * Resolves to what `fn` returns; a failure is logged once and rejects, so the scheduler sees it.
+   *
+   * On Workers, next to `fetch`:
+   *
+   * ```ts
+   * export default {
+   *   fetch: app.fetch,
+   *   scheduled: (_event, env, ctx) => app.run(env, ctx, (c) => createMessage(c.bot, CHANNEL, "Good morning")),
+   * } satisfies ExportedHandler<Bindings>
+   * ```
+   *
+   * On Node and Bun, from any timer. Without a platform, it resolves once `c.waitUntil`'s work is done too:
+   *
+   * ```ts
+   * const daily = () => app.run(process.env, undefined, (c) => createMessage(c.bot, CHANNEL, "Good morning"))
+   * setInterval(() => daily().catch(() => {}), 24 * 60 * 60 * 1000) // already logged
+   * ```
+   */
+  async run<T>(env: BindingsOf<E>, platform: Platform | undefined, fn: (c: EventContext<E>) => MaybePromise<T>): Promise<T> {
+    return runWork(this, this.#loaders(env, platform), fn);
+  }
 
   /**
    * For a server at startup: resolves the Credentials before a request needs them (without loading
@@ -224,7 +243,17 @@ export class App<E extends Env = RegisteredEnv> {
 
   /** @internal */
   get [INTERNAL]() {
-    return { build: () => this.#build(), loadData: (env: BindingsOf<E>) => this.#loadData(env) };
+    return { build: () => this.#build(), log: () => this.#log(), loadData: (env: BindingsOf<E>) => this.#loadData(env) };
+  }
+
+  /** The env and platform given, and this App's loaders, cached per isolate, on them. */
+  #loaders(env: BindingsOf<E>, platform: Platform | undefined): HandleOptions<E> {
+    return {
+      credentials: () => this.#loadCredentials(env, platform),
+      loadData: () => this.#data.get("data", () => this.#loadData(env), this.#options.loadTimeout, platform),
+      env,
+      platform,
+    };
   }
 
   #add(route: Route<E>): this {

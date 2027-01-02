@@ -3,7 +3,7 @@
 import { describe, expect, test } from "vitest";
 import { type AllowedMentions, App, type AppOptions, Button, command, type Context, File, Message, Modal, named, type Output, Row, Text, Update, upload } from "composurejs";
 import { BotClient, createForumPost, createMessage, editMessage, executeWebhook, InteractionClient } from "composurejs/rest";
-import { answer, chatInput, component, MockTransport, sendEvent, webhookEvent } from "composurejs/testing";
+import { answer, chatInput, component, MockTransport, runApp, sendEvent, webhookEvent } from "composurejs/testing";
 import { sleep } from "./fake-discord.ts";
 
 const ECHO = "@everyone <@&2> <@1>";
@@ -119,10 +119,11 @@ describe("new App({ allowedMentions })", () => {
     expect(messages).toEqual(messages.map(() => all));
   });
 
-  test("applies to what an Event Handler sends", async () => {
+  test("applies to what an Event Handler and app.run send", async () => {
     const app = new App({ allowedMentions: { parse: [] } }).events(async (c) => void (await createMessage(c.bot, "1", ECHO)));
     const { requests } = await sendEvent(app, webhookEvent("QUEST_USER_ENROLLMENT", {}));
-    expect(requests[0]!.json).toMatchObject({ allowed_mentions: { parse: [] } });
+    const run = await runApp(app, (c) => createMessage(c.bot, "1", ECHO));
+    expect([...requests, ...run.requests].map((r) => (r.json as Body).allowed_mentions)).toEqual([{ parse: [] }, { parse: [] }]);
   });
 
   test("is checked with the App", () => {

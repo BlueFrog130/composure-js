@@ -19,6 +19,26 @@ export interface RecordedRequest {
   files: RecordedFile[];
 }
 
+/** Reads `request` into what tests assert on. */
+export async function recordRequest(request: Request): Promise<RecordedRequest> {
+  const { url, method, headers } = request;
+  const recorded: RecordedRequest = { method, path: url.startsWith(DISCORD_API) ? url.slice(DISCORD_API.length) : url, headers, json: undefined, files: [] };
+  const type = headers.get("content-type") ?? "";
+  if (type.includes("multipart/form-data")) {
+    const form = await request.formData();
+    for (const [field, value] of form) {
+      if (typeof value === "string") {
+        if (field === "payload_json") recorded.json = JSON.parse(value);
+      } else {
+        recorded.files.push({ field, name: value.name, type: value.type, bytes: new Uint8Array(await value.arrayBuffer()) });
+      }
+    }
+  } else if (type.includes("application/json")) {
+    recorded.json = await request.json();
+  }
+  return recorded;
+}
+
 /** A Transport that records requests and answers from a queue (204 when it is empty). Never touches the network. */
 export class MockTransport {
   readonly requests: RecordedRequest[] = [];
@@ -44,28 +64,7 @@ export class MockTransport {
   }
 
   readonly fetch: Transport = async (request) => {
-    const url = request.url;
-    const recorded: RecordedRequest = {
-      method: request.method,
-      path: url.startsWith(DISCORD_API) ? url.slice(DISCORD_API.length) : url,
-      headers: request.headers,
-      json: undefined,
-      files: [],
-    };
-    const type = request.headers.get("content-type") ?? "";
-    if (type.includes("multipart/form-data")) {
-      const form = await request.formData();
-      for (const [field, value] of form) {
-        if (typeof value === "string") {
-          if (field === "payload_json") recorded.json = JSON.parse(value);
-        } else {
-          recorded.files.push({ field, name: value.name, type: value.type, bytes: new Uint8Array(await value.arrayBuffer()) });
-        }
-      }
-    } else if (type.includes("application/json")) {
-      recorded.json = await request.json();
-    }
-    this.requests.push(recorded);
+    this.requests.push(await recordRequest(request));
     const next = this.#queue.shift() ?? new Response(null, { status: 204 });
     if (next instanceof Error) throw next;
     if (next === "hang") {

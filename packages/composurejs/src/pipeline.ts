@@ -113,8 +113,7 @@ async function readSigned<E extends Env>(built: Built<E>, request: Request, opti
   if (!signature || !timestamp) return notVerified();
   const body = await readBody(request);
   if (!body) return new Response("Payload Too Large", { status: 413 });
-  const given = options.credentials;
-  const credentials = await load("Credentials", () => (typeof given === "function" ? given() : given), built.logger).catch(serverError);
+  const credentials = await load("Credentials", () => credentialsOf(options), built.logger).catch(serverError);
   if (credentials instanceof Response) return credentials;
   if (!(await verifySignature(credentials.publicKey, signature, timestamp, body, { maxAge: built.maxSignatureAge }))) return notVerified();
   try {
@@ -148,9 +147,11 @@ async function load<T>(what: string, loader: () => MaybePromise<T>, log: Logger)
   }
 }
 
+const credentialsOf = <E extends Env>({ credentials }: HandleOptions<E>): MaybePromise<Credentials> => (typeof credentials === "function" ? credentials() : credentials);
+
 /** The Bot Data, given or loaded. */
-const dataFor = <E extends Env>(options: HandleOptions<E>, log: Logger): Promise<DataOf<E>> =>
-  load("Bot Data", () => (options.loadData ? options.loadData() : (options.data as DataOf<E>)), log);
+const dataOfApp = <E extends Env>(options: HandleOptions<E>): MaybePromise<DataOf<E>> => (options.loadData ? options.loadData() : (options.data as DataOf<E>));
+const dataFor = <E extends Env>(options: HandleOptions<E>, log: Logger): Promise<DataOf<E>> => load("Bot Data", () => dataOfApp(options), log);
 
 /**
  * Answers a Webhook Event request: 204 at once, the App's Event Handler as Background Work.
@@ -182,8 +183,7 @@ export async function handleEvent<E extends Env>(app: App<E>, request: Request, 
   }
   const work = (async () => {
     try {
-      const { env, platform } = options;
-      await handler(new EventContext<E>({ env, data: await loading, platform, logger: log, credentials, rest: restOptions(built, options, log) }), decoded);
+      await handler(eventContext(built, options, log, credentials, await loading), decoded);
     } catch (error) {
       // Only logged: the event is already ACKed.
       log.error({ msg: "Event Handler failed", error: serializeError(error) });
@@ -192,6 +192,30 @@ export async function handleEvent<E extends Env>(app: App<E>, request: Request, 
   if (waitUntil) waitUntil(work);
   else await work;
   return ack;
+}
+
+function eventContext<E extends Env>(built: Built<E>, options: HandleOptions<E>, logger: Logger, credentials: Credentials, data: DataOf<E>): EventContext<E> {
+  const { env, platform } = options;
+  return new EventContext<E>({ env, data, platform, logger, credentials, rest: restOptions(built, options, logger) });
+}
+
+/**
+ * Runs `fn` outside any request, with the Credentials and Bot Data given: what `app.run` does with
+ * the App's own. Every failure, a loader's too, is logged once and rejects.
+ */
+export async function runWork<E extends Env, T>(app: App<E>, options: HandleOptions<E>, fn: (c: EventContext<E>) => MaybePromise<T>): Promise<T> {
+  const { build, log } = internals(app);
+  // No request has to be answered in time, so without a platform to hold Background Work it is waited for.
+  const work: Promise<unknown>[] = [];
+  const platform = options.platform?.waitUntil ? options.platform : { waitUntil: (promise: Promise<unknown>) => void work.push(promise) };
+  try {
+    return await fn(eventContext(build(), { ...options, platform }, log(), await credentialsOf(options), await dataOfApp(options)));
+  } catch (error) {
+    log().error({ msg: "app.run failed", error: serializeError(error) });
+    throw error;
+  } finally {
+    while (work.length > 0) await Promise.all(work.splice(0));
+  }
 }
 
 /**
