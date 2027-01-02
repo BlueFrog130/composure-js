@@ -76,6 +76,28 @@ export const Notes = () => (
 
 Inside `<Text>`, adjacent text and `{expressions}` join into one block. `md` removes the indentation the lines share.
 
+Helpers write the rest of Discord's markup. Each takes an id or the object itself:
+
+```tsx twoslash
+import { command, escapeMarkdown, mention, option, Text, timestamp } from "composurejs"
+// ---cut---
+export const remind = command({
+  name: "remind",
+  description: "Remind someone",
+  options: { user: option.user("Who"), channel: option.channel("Where"), about: option.string("About what") },
+  handler: (c, { user, channel, about }) => (
+    <>
+      <Text>
+        {mention.user(user)}, meet in {mention.channel(channel)} {timestamp(Date.now() + 3_600_000, "R")}
+      </Text>
+      <Text>{escapeMarkdown(about)}</Text>
+    </>
+  ),
+})
+```
+
+`timestamp` shows a time in each reader's own timezone. `escapeMarkdown` shows what a user typed as they typed it, without formatting. [`allowedMentions`](./responses#who-a-message-pings) decides who is pinged.
+
 ## Buttons and selects
 
 `<Button style="primary" | "secondary" | "success" | "danger">` with `onClick`, `url` (link) or `skuId` (premium). `emoji` takes `"👍"`, `"<:name:id>"` or `{ id, name }`. Selects are `<StringSelect>` (with `options={Choices}` and/or `<Option>` children), `<UserSelect>`, `<RoleSelect>`, `<MentionableSelect>` and `<ChannelSelect>`, answered by `onSelect`. See [Handlers and Views](./views).

@@ -45,14 +45,14 @@ export const secret = command({
 Wrap the JSX in `<Message>` to set who gets pinged or to skip the notification:
 
 ```tsx twoslash
-import { command, Message, Text } from "composurejs"
+import { command, mention, Message, Text } from "composurejs"
 // ---cut---
 export const announce = command({
   name: "announce",
   description: "Announce quietly",
   handler: (c) => (
     <Message suppressNotifications allowedMentions={{ parse: [] }}>
-      <Text>Release notes are out, {`<@${c.user.id}>`}</Text>
+      <Text>Release notes are out, {mention.user(c.user)}</Text>
     </Message>
   ),
 })
@@ -60,7 +60,7 @@ export const announce = command({
 
 ### Who a message pings
 
-Messages ping users only: a `<@id>` in the text does, a role or `@everyone` shows but pings nobody. That holds for everything the bot sends, `c.client` and `c.bot` included, so text a user typed can't ping a whole server. To ping a role, name it on the message with `allowedMentions={{ roles: [roleId] }}`. To change the default for the whole bot, set it on the App:
+Messages ping users only: a `<@id>` in the text does, a role or `@everyone` shows but pings nobody. That holds for everything the bot sends, `c.client` and `c.bot` included, so text a user typed can't ping a whole server. To ping a role, name it on the message with `allowedMentions={{ parse: ["users"], roles: [roleId] }}`. To change the default for the whole bot, set it on the App:
 
 ```tsx twoslash
 import { App } from "composurejs"

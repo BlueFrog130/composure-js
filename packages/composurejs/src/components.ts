@@ -294,7 +294,7 @@ export function MentionableSelect(props: MentionableSelectProps): JSX.Element {
 
 export interface ChannelSelectProps extends EntitySelectProps<PartialChannel> {
   /** The kinds of channel offered (`ChannelType` numbers). */
-  channelTypes?: number[];
+  channelTypes?: readonly number[];
 }
 
 /** A select of the server's channels, passed to `onSelect` resolved: their id, name, type and the user's permissions. */

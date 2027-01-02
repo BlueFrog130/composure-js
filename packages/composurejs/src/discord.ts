@@ -53,6 +53,25 @@ export const ResponseType = {
   LaunchActivity: 12,
 } as const;
 
+/** Kinds of channel, for a channel Option's `types`, `<ChannelSelect channelTypes>` and `createGuildChannel`. */
+export const ChannelType = {
+  GuildText: 0,
+  DM: 1,
+  GuildVoice: 2,
+  GroupDM: 3,
+  /** Holds other channels. */
+  GuildCategory: 4,
+  GuildAnnouncement: 5,
+  AnnouncementThread: 10,
+  PublicThread: 11,
+  PrivateThread: 12,
+  GuildStageVoice: 13,
+  /** The servers in a Student Hub. */
+  GuildDirectory: 14,
+  GuildForum: 15,
+  GuildMedia: 16,
+} as const;
+
 export const MessageFlags = {
   Ephemeral: 1 << 6,
   SuppressNotifications: 1 << 12,

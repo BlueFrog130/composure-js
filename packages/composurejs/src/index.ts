@@ -31,10 +31,12 @@ export {
 } from "./command.ts";
 export { Context } from "./context.ts";
 export { type Credentials, credentialsFromEnv, APPLICATION_ID_VAR, PUBLIC_KEY_VAR, TOKEN_VAR } from "./credentials.ts";
+export { ChannelType } from "./discord.ts";
 export type { ChatInputInteraction, Entitlement, Interaction, InteractionResponse, Member, User } from "./discord.ts";
 export { AppConfigError, CredentialsError, InvalidOptionsError, RenderError, ResponseError, UnknownCommandError, UserError } from "./errors.ts";
 export { createFactory } from "./factory.ts";
 export { createLogger, type LogEntry, type LogFields, type LogFormat, type Logger, type LoggerOptions, type LogLevel, serializeError, withFields } from "./log.ts";
+export { escapeMarkdown, mention, timestamp, type TimestampStyle } from "./markdown.ts";
 export { middleware, type Middleware, type Next } from "./middleware.ts";
 export {
   type Attachment,
