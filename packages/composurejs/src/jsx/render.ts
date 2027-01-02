@@ -42,6 +42,11 @@ export const LIMITS = {
   emojiName: 32,
   /** Users, and roles, listed in `allowedMentions`. */
   mentions: 100,
+  /** A Command's names, descriptions and Choice values together. */
+  commandLength: 8000,
+  /** Slash Commands, and context menu Commands of each kind, per Scope. */
+  commands: 100,
+  menuCommands: 15,
 } as const;
 
 export interface MessageData {

@@ -43,7 +43,7 @@ export type AutoDeferSetting = false | "ephemeral";
 
 /** Settings only a top-level Command (not a subcommand) has. */
 export interface TopLevelConfig {
-  /** Default: wherever the app is installed. */
+  /** Default: wherever the app is installed. At least one when set. */
   contexts?: readonly InteractionContext[];
   integrationTypes?: readonly IntegrationType[];
   /** Named Sync destination, resolved to guilds at Sync time; omit for a global Command. */
@@ -213,7 +213,7 @@ export function command<O extends Options = {}, E extends Env = Env>(config: Com
   checkName("Command name", name);
   checkLength(`${path} description`, description, 1, 100);
   checkOptions(path, options);
-  const topLevel = pickTopLevel(config);
+  const topLevel = pickTopLevel(path, config);
   const locales = commandLocales(path, options, config.localizations);
   return {
     kind: "command",
@@ -256,7 +256,7 @@ export function group<E extends Env = Env>(config: GroupConfig<E>): Group<E> {
       if (deep) throw new AppConfigError(`${path} > "${sub.name}" > "${deep.name}": Groups nest only one level deep`);
     }
   }
-  const topLevel = pickTopLevel(config);
+  const topLevel = pickTopLevel(path, config);
   const own = ownLocales(path, config.localizations, "chat");
   return {
     kind: "group",
@@ -293,8 +293,9 @@ export function group<E extends Env = Env>(config: GroupConfig<E>): Group<E> {
 export function userCommand<E extends Env = Env>(config: UserCommandConfig<E>): UserCommand<E> {
   const { name, handler } = config;
   checkLength("User Command name", name, 1, 32);
-  const topLevel = pickTopLevel(config);
-  const own = ownLocales(`User Command "${name}"`, config.localizations, "menu");
+  const path = `User Command "${name}"`;
+  const topLevel = pickTopLevel(path, config);
+  const own = ownLocales(path, config.localizations, "menu");
   return {
     kind: "user",
     autoDefer: config.autoDefer,
@@ -310,8 +311,9 @@ export function userCommand<E extends Env = Env>(config: UserCommandConfig<E>): 
 export function messageCommand<E extends Env = Env>(config: MessageCommandConfig<E>): MessageCommand<E> {
   const { name, handler } = config;
   checkLength("Message Command name", name, 1, 32);
-  const topLevel = pickTopLevel(config);
-  const own = ownLocales(`Message Command "${name}"`, config.localizations, "menu");
+  const path = `Message Command "${name}"`;
+  const topLevel = pickTopLevel(path, config);
+  const own = ownLocales(path, config.localizations, "menu");
   return {
     kind: "message",
     autoDefer: config.autoDefer,
@@ -332,7 +334,7 @@ export function entryPoint<E extends Env = Env>(config: EntryPointConfig<E>): En
   const path = `Entry Point "${name}"`;
   checkLength("Entry Point name", name, 1, 32);
   if (description !== undefined) checkLength(`${path} description`, description, 1, 100);
-  const topLevel = pickTopLevel(config);
+  const topLevel = pickTopLevel(path, config);
   if (topLevel.scope !== undefined) throw new AppConfigError(`${path}: it is always global, so it takes no scope`);
   const own = ownLocales(path, config.localizations, "entryPoint");
   return {
@@ -423,11 +425,40 @@ function commandLocales(path: string, options: Options, localizations: Localizat
   return out;
 }
 
+interface Counted {
+  name?: string;
+  description?: string;
+  value?: unknown;
+  name_localizations?: LocaleMap | null;
+  description_localizations?: LocaleMap | null;
+  options?: readonly Counted[];
+  choices?: readonly Counted[] | null;
+}
+
+/** @internal The characters Discord counts in a definition: every name, description and Choice value, each at its longest translation. */
+export function definitionLength(d: object): number {
+  const { name = "", description = "", value, name_localizations, description_localizations, options = [], choices } = d as Counted;
+  const longest = (text: string, locales?: LocaleMap | null) => Math.max(text.length, ...Object.values(locales ?? {}).map((l) => l.length));
+  let length = longest(name, name_localizations) + longest(description, description_localizations) + (typeof value === "string" ? value.length : 0);
+  for (const child of [...options, ...(choices ?? [])]) length += definitionLength(child);
+  return length;
+}
+
 function withOptions<T>(options: T[]): { options?: T[] } {
   return options.length > 0 ? { options } : {};
 }
 
-function pickTopLevel(config: TopLevelConfig): TopLevelConfig {
+function pickTopLevel(path: string, config: TopLevelConfig): TopLevelConfig {
+  for (const key of ["contexts", "integrationTypes"] as const) {
+    const list = config[key];
+    if (list && (list.length === 0 || new Set<string>(list).size < list.length)) {
+      throw new AppConfigError(`${path}: ${key} must list at least one, each once${list.length === 0 ? "; leave it out for Discord's default" : ""}`);
+    }
+  }
+  const { defaultMemberPermissions: permissions } = config;
+  if (permissions !== undefined && permissions !== null && !/^\d+$/.test(String(permissions))) {
+    throw new AppConfigError(`${path}: defaultMemberPermissions must be a bigint such as Permission.BanMembers, or its decimal digits`);
+  }
   const out: Record<string, unknown> = {};
   for (const key of TOP_LEVEL_KEYS) if (config[key] !== undefined) out[key] = config[key];
   return out as TopLevelConfig;

@@ -153,9 +153,7 @@ describe("Options", () => {
   test("Discord's rules are checked with the offending path", () => {
     const many = Object.fromEntries(Array.from({ length: 26 }, (_, i) => [`o${i}`, option.string("x")]));
     expect(() => command({ name: "x", description: "X", options: many, handler: () => "x" })).toThrow('Command "/x": at most 25 Options, it has 26');
-    expect(() => command({ name: "x", description: "X", options: { Bad: option.string("x") }, handler: () => "x" })).toThrow(
-      'Command "/x" option "Bad" "Bad" must be 1-32 lowercase',
-    );
+    expect(() => command({ name: "x", description: "X", options: { Bad: option.string("x") }, handler: () => "x" })).toThrow('Command "/x" option "Bad" must be 1-32 lowercase');
     expect(() => option.string("")).toThrow(AppConfigError);
     expect(() =>
       option
@@ -166,6 +164,49 @@ describe("Options", () => {
     const tooMany = defineChoices(Array.from({ length: 26 }, (_, i) => ({ name: `c${i}`, value: `c${i}` })));
     expect(() => command({ name: "x", description: "X", options: { c: option.string("c").choices(tooMany) }, handler: () => "x" })).toThrow("at most 25 choices");
     expect(() => command({ name: "x", description: "X", options: { n: option.integer("n", { min: 5, max: 1 }) }, handler: () => "x" })).toThrow("min is greater than max");
+  });
+
+  const defined = (o: unknown) => () => command({ name: "x", description: "X", options: { o } as never, handler: () => "x" });
+  const choices = (...values: unknown[]) => values.map((value, i) => ({ name: `c${i}`, value })) as never;
+  const whole = "must be a whole number between -2^53 and 2^53";
+
+  test.each([
+    ["minLength above maxLength", option.string("o", { minLength: 10, maxLength: 5 }), "minLength is greater than maxLength"],
+    ["fractional length", option.string("o", { minLength: 1.5 }), "minLength must be a whole number, 0-6000"],
+    [
+      "two choices, one name",
+      option.string("o").choices([
+        { name: "A", value: "a" },
+        { name: "A", value: "b" },
+      ]),
+      'two choices are named "A"',
+    ],
+    ["string choice of an integer", option.integer("o").choices(choices("1")), `choice "c0" value ${whole}, not "1"`],
+    ["fractional choice of an integer", option.integer("o").choices(choices(1, 1.5)), `choice "c1" value ${whole}, not 1.5`],
+    ["string choice of a number", option.number("o").choices(choices("1.5")), 'choice "c0" value must be a number, not "1.5"'],
+    ["fractional integer bound", option.integer("o", { min: 0.5 }), `min ${whole}, not 0.5`],
+    ["integer bound past 2^53", option.integer("o", { max: 2 ** 53 }), `max ${whole}`],
+    ["infinite bound", option.number("o", { max: Number.POSITIVE_INFINITY }), "max must be a number, not Infinity"],
+  ])("%s", (_, o, message) => {
+    expect(defined(o)).toThrow(AppConfigError);
+    expect(defined(o)).toThrow(`Command "/x" option "o"`);
+    expect(defined(o)).toThrow(message);
+  });
+
+  test("two choices may share a value, and a channel type listed twice is sent once", () => {
+    const alias = option.string("o").choices([
+      { name: "United States", value: "us" },
+      { name: "USA", value: "us" },
+    ]);
+    expect(defined(alias)).not.toThrow();
+    expect(defined(option.channel("o", { types: [0, 0] }))().definition()).toMatchObject({ options: [{ channel_types: [0] }] });
+  });
+
+  test("empty or repeated contexts, and permissions that are no bit set", () => {
+    const top = (extra: object) => () => userCommand({ name: "Wave", handler: () => "x", ...extra });
+    expect(top({ contexts: [] })).toThrow(`User Command "Wave": contexts must list at least one, each once; leave it out for Discord's default`);
+    expect(top({ integrationTypes: ["userInstall", "userInstall"] })).toThrow("integrationTypes must list at least one, each once");
+    expect(top({ defaultMemberPermissions: "admin" })).toThrow("defaultMemberPermissions must be a bigint");
   });
 
   test("integer choices narrow to their values", () => {
@@ -182,6 +223,53 @@ describe("Options", () => {
         return "ok";
       },
     });
+  });
+});
+
+describe("Limits Discord applies when Commands are synced", () => {
+  const long = (i: number) => "x".repeat(100 - String(i).length) + i;
+  const wide = (localizations?: object) =>
+    command({
+      name: "wide",
+      description: "Wide",
+      options: Object.fromEntries(
+        Array.from({ length: 2 }, (_, o) => [`o${o}`, option.string("O").choices(Array.from({ length: 25 }, (_, i) => ({ name: long(i), value: `${long(i).slice(50)}` })))]),
+      ),
+      handler: () => "x",
+      ...(localizations && { localizations }),
+    });
+
+  test("8000 characters per Command, each text at its longest translation", () => {
+    expect(() => new App().command(wide()).check()).not.toThrow();
+    // 7514 characters: a shorter translation counts for nothing, a longer one by its excess.
+    const fr = (length: number) => ({ options: { o0: { choices: Object.fromEntries(Array.from({ length: 25 }, (_, i) => [long(i).slice(50), "y".repeat(length)])) } } });
+    expect(() => new App().command(wide({ fr: fr(100), de: fr(50) })).check()).not.toThrow();
+    const bigger = group({
+      name: "big",
+      description: "Big",
+      subcommands: [
+        wide(),
+        command({
+          name: "more",
+          description: "M".repeat(100),
+          options: { o: option.string("O".repeat(100)).choices(Array.from({ length: 5 }, (_, i) => ({ name: long(i), value: `${i}` }))) },
+          handler: () => "x",
+        }),
+      ],
+    });
+    expect(() => new App().command(bigger).check()).toThrow(/^Command "\/big" has \d+ characters of names, descriptions and choice values.* the limit is 8000\. Shorten them/);
+  });
+
+  test("100 slash Commands and 15 context menu Commands of each kind, per Scope", () => {
+    const app = new App();
+    const slash = (i: number, scope?: string) => command({ name: `c${i}`, description: "C", handler: () => "x", ...(scope && { scope }) });
+    for (let i = 0; i < 100; i++) app.command(slash(i));
+    app.command(slash(100, "staff"));
+    for (let i = 0; i < 15; i++) app.command(userCommand({ name: `U${i}`, handler: () => "x" })).command(messageCommand({ name: `M${i}`, handler: () => "x" }));
+    expect(() => app.check()).not.toThrow();
+    app.command(slash(101));
+    expect(() => app.definitions()).toThrow('Command "/c101" is global Command 101 of its type; Discord takes 100.');
+    expect(() => new App().command(userCommand({ name: "a", handler: () => "x", scope: "staff" })).check()).not.toThrow();
   });
 });
 
@@ -350,13 +438,22 @@ describe("autocomplete", () => {
       name: "long",
       description: "Long",
       options: {
-        q: option.string("Q").autocomplete(() => [{ name: "n".repeat(120), value: "ok" }, { name: "", value: "empty" }, { name: "v", value: "v".repeat(101) }, "fine"]),
+        q: option
+          .string("Q")
+          .autocomplete(() => [
+            { name: "n".repeat(120), value: "ok" },
+            { name: `${"n".repeat(98)}🍪🍪`, value: "emoji" },
+            { name: "", value: "empty" },
+            { name: "v", value: "v".repeat(101) },
+            "fine",
+          ]),
       },
       handler: () => "ok",
     });
     const res = await t.answer(new App({ logger }).command(long), t.autocomplete("long").focused("q", ""));
     expect(res.data!.choices).toEqual([
       { name: `${"n".repeat(99)}…`, value: "ok" },
+      { name: `${"n".repeat(98)}…`, value: "emoji" },
       { name: "fine", value: "fine" },
     ]);
     expect(entries.filter((e) => e.level === "warn")).toHaveLength(2);
