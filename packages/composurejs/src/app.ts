@@ -1,17 +1,17 @@
 import type { APIMessageComponentInteraction, APIModalSubmitInteraction, RESTPostAPIApplicationCommandsJSONBody } from "discord-api-types/v10";
 import { type Built, buildTree, type Listing, type Once } from "./app-tree.ts";
 import type { AnyCommand } from "./command.ts";
-import type { AllowedMentions } from "./message-parts.ts";
 import type { Context } from "./context.ts";
 import { type Credentials, credentialsFromEnv } from "./credentials.ts";
 import { raceTimer, TIMED_OUT } from "./defer.ts";
 import { AppConfigError } from "./errors.ts";
 import type { EventContext, EventHandler } from "./events.ts";
 import { createLogger, defaultLogger, type Logger, type LoggerOptions, serializeError } from "./log.ts";
+import type { AllowedMentions } from "./message-parts.ts";
 import type { Middleware } from "./middleware.ts";
 import { handleInteraction, type HandleOptions, runWork, serverError } from "./pipeline.ts";
 import type { Output } from "./response.ts";
-import { fetchTransport, type Transport } from "./transport.ts";
+import type { Transport } from "./transport.ts";
 import type { BindingsOf, DataOf, Env, MaybePromise, Platform, RegisteredEnv } from "./types.ts";
 import { importPublicKey } from "./verify.ts";
 
