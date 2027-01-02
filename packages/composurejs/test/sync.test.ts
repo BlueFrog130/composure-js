@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { App, command, entryPoint, group, messageCommand, option, type ScopedDefinition } from "composurejs";
 import { MockTransport } from "composurejs/testing";
-import { apply, configFromEnv, counts, formatPlan, hasChanges, plan, same, type SyncConfig, SyncError, targets } from "composurejs/sync";
+import { apply, configFromEnv, counts, formatPlan, hasChanges, installLink, plan, same, type SyncConfig, SyncError, targets } from "composurejs/sync";
 
 const APP_ID = "1052322265397739523";
 const DEV_GUILD = "798662131062931547";
@@ -232,5 +232,25 @@ describe("apply", () => {
     const puts = transport.requests.filter((r) => r.method === "PUT");
     expect(puts.map((r) => r.path)).toEqual([`/applications/${APP_ID}/guilds/${DEV_GUILD}/commands`]);
     expect(puts[0]!.json).toEqual([{ type: 1, name: "debug", description: "Debug" }]);
+  });
+});
+
+describe("a server the bot is not in", () => {
+  const missing = { code: 50001, message: "Missing Access" };
+  const link = `https://discord.com/oauth2/authorize?client_id=${APP_ID}&scope=bot+applications.commands`;
+
+  test("is named, with the link that adds the bot to it", async () => {
+    expect([installLink(APP_ID), installLink(APP_ID, DEV_GUILD)]).toEqual([link, `${link}&guild_id=${DEV_GUILD}`]);
+    const cfg = { ...config(), guild: DEV_GUILD };
+    const message = `The bot is not in server ${DEV_GUILD}, or may not add Commands there (Discord: Missing Access). Add it: ${link}&guild_id=${DEV_GUILD}`;
+    await expect(plan(defs(ping), cfg, { transport: new MockTransport().reply(403, missing).fetch })).rejects.toThrow(new SyncError(message));
+    const rest = { transport: new MockTransport().reply(200, []).reply(403, missing).fetch };
+    await expect(apply(await plan(defs(ping), cfg, rest), cfg, rest)).rejects.toThrow(new SyncError(message));
+  });
+
+  test("any other failure stays Discord's", async () => {
+    const forbidden = new MockTransport().reply(403, { code: 50013, message: "Missing Permissions" });
+    await expect(plan(defs(ping), { ...config(), guild: DEV_GUILD }, { transport: forbidden.fetch })).rejects.toThrow("Missing Permissions");
+    await expect(plan(defs(ping), config(), { transport: new MockTransport().reply(403, missing).fetch })).rejects.toThrow("(50001) Missing Access");
   });
 });

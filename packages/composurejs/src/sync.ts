@@ -4,6 +4,7 @@
 import type { RESTPostAPIApplicationCommandsJSONBody } from "discord-api-types/v10";
 import type { ScopedDefinition } from "./app.ts";
 import { APPLICATION_ID_VAR, TOKEN_VAR } from "./credentials.ts";
+import { DiscordApiError } from "./errors.ts";
 import { BotClient, type RestOptions } from "./rest/client.ts";
 import { bulkOverwriteGlobalCommands, bulkOverwriteGuildCommands, getGlobalCommands, getGuildCommands } from "./rest/endpoints.ts";
 
@@ -63,6 +64,11 @@ function idFromToken(token: string): string | undefined {
   } catch {
     return undefined;
   }
+}
+
+/** The link that adds the application's bot and its Commands to a server: `guildId`'s when given, already chosen. */
+export function installLink(applicationId: string, guildId?: string): string {
+  return `https://discord.com/oauth2/authorize?client_id=${applicationId}&scope=bot+applications.commands${guildId ? `&guild_id=${guildId}` : ""}`;
 }
 
 export interface Target {
@@ -293,13 +299,27 @@ function sortKeys(value: unknown): unknown {
 /** Sync waits out rate limits of up to a minute; it runs at deploy time, not in a request. */
 const syncRest = (config: SyncConfig, rest: RestOptions) => new BotClient(config.token, { maxRateLimitWait: 60_000, ...rest });
 
+/** Discord's Missing Access, for a guild's Commands: the bot is not there, or came without `applications.commands`. */
+const MISSING_ACCESS = 50001;
+
+/** A target's request; Missing Access becomes an error that says how to fix it. */
+async function asking<T>(config: SyncConfig, guildId: string | undefined, request: Promise<T>): Promise<T> {
+  try {
+    return await request;
+  } catch (error) {
+    if (!guildId || !(error instanceof DiscordApiError && error.code === MISSING_ACCESS)) throw error;
+    throw new SyncError(`The bot is not in server ${guildId}, or may not add Commands there (Discord: Missing Access). Add it: ${installLink(config.applicationId, guildId)}`);
+  }
+}
+
 /** Fetches what Discord stores for every target and compares. */
 export async function plan(definitions: readonly ScopedDefinition[], config: SyncConfig, rest: RestOptions = {}): Promise<SyncPlan> {
   const client = syncRest(config, rest);
   const planned = await Promise.all(
     targets(definitions, config).map(async (t) => {
       const query = { with_localizations: true };
-      const current = t.guildId ? await getGuildCommands(client, config.applicationId, t.guildId, query) : await getGlobalCommands(client, config.applicationId, query);
+      const stored = t.guildId ? getGuildCommands(client, config.applicationId, t.guildId, query) : getGlobalCommands(client, config.applicationId, query);
+      const current = await asking(config, t.guildId, stored);
       return planTarget(t, (current ?? []) as Definition[]);
     }),
   );
@@ -312,7 +332,7 @@ export async function apply(plan: SyncPlan, config: SyncConfig, rest: RestOption
   for (const t of plan.targets) {
     if (t.changes.length === 0) continue;
     const body = t.commands as never;
-    if (t.guildId) await bulkOverwriteGuildCommands(client, config.applicationId, t.guildId, body);
+    if (t.guildId) await asking(config, t.guildId, bulkOverwriteGuildCommands(client, config.applicationId, t.guildId, body));
     else await bulkOverwriteGlobalCommands(client, config.applicationId, body);
   }
 }
