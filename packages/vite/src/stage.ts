@@ -1,5 +1,6 @@
 // The Dev Loop's stages (tunnel, probe, repoint, ...): each has its own limit, and a failure names
 // its stage and the last thing it observed (ADR 0031).
+import { RateLimitedError } from "composurejs";
 
 /** A Dev Loop stage that failed. Logged as `<stage> failed: <message>`. */
 export class StageError extends Error {
@@ -55,6 +56,19 @@ export async function withinLimit<T>(
 
 /** A tunnel must connect within this (a custom one: its function must resolve). */
 export const CONNECT_LIMIT = 30_000;
+
+/** Runs `call`, waiting out every rate limit in full. The client must leave them to it (`maxRateLimitWait: 0`). */
+export async function patiently<T>(call: () => Promise<T>, info: (message: string) => void, wait = sleep): Promise<T> {
+  for (;;) {
+    try {
+      return await call();
+    } catch (error) {
+      if (!(error instanceof RateLimitedError)) throw error;
+      info(`rate limited; retrying in ${error.retryAfter}s`);
+      await wait(error.retryAfter * 1000);
+    }
+  }
+}
 
 /** Resolves after `ms`: the wait between a stage's attempts. */
 export const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));

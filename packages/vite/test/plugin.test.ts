@@ -1,6 +1,9 @@
-import { describe, expect, test } from "vitest";
-import { resolve } from "node:path";
-import { type ConfigEnv, normalizePath, type Plugin, type ResolvedConfig, type UserConfig } from "vite";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterEach, describe, expect, test } from "vitest";
+
+import { build as runBuild, type ConfigEnv, normalizePath, type Plugin, type ResolvedConfig, type UserConfig } from "vite";
 import composure, { SERVER_ENTRY, server } from "../src/index.ts";
 
 const build: ConfigEnv = { command: "build", mode: "production" };
@@ -38,15 +41,51 @@ describe("server()", () => {
     expect(() => resolveWith(server(), [server()])).toThrow("plugins: [composure(), server()]");
   });
 
-  test("dev serves the App itself; composure() alone leaves the build and dev server to other plugins", () => {
+  test("dev serves the App itself; composure() alone leaves the build and dev server to other plugins", async () => {
     expect(config(server(), {}, serve)).toEqual({ appType: "custom" });
     // composure() only lets the tunnel's host past Vite's host check, and only with the Dev Loop on.
-    expect(config(composure({ dev: {} }), {}, build)).toBeUndefined();
-    expect(config(composure(), {}, serve)).toBeUndefined();
-    expect(config(composure({ dev: {} }), {}, serve)).toEqual({ server: { allowedHosts: [".trycloudflare.com"] } });
-    expect(config(composure({ dev: { tunnel: false } }), {}, serve)).toBeUndefined();
-    expect(config(composure({ dev: { tunnel: async () => ({ url: "https://x.example.com", close: async () => {} }) } }), {}, serve)).toBeUndefined();
-    expect(config(composure({ dev: { tunnel: { url: "https://bot-dev.example.com" } } }), {}, serve)).toEqual({ server: { allowedHosts: ["bot-dev.example.com"] } });
-    expect(config(composure({ dev: { tunnel: { name: "bot-dev", hostname: "dev.example.com" } } }), {}, serve)).toEqual({ server: { allowedHosts: ["dev.example.com"] } });
+    expect(await config(composure({ dev: {} }), { plugins: [{ name: "platform" }] }, build)).toBeUndefined();
+    expect(await config(composure(), {}, serve)).toBeUndefined();
+    expect(await config(composure({ dev: {} }), {}, serve)).toEqual({ server: { allowedHosts: [".trycloudflare.com"] } });
+    expect(await config(composure({ dev: { tunnel: false } }), {}, serve)).toBeUndefined();
+    expect(await config(composure({ dev: { tunnel: async () => ({ url: "https://x.example.com", close: async () => {} }) } }), {}, serve)).toBeUndefined();
+    expect(await config(composure({ dev: { tunnel: { url: "https://bot-dev.example.com" } } }), {}, serve)).toEqual({ server: { allowedHosts: ["bot-dev.example.com"] } });
+    expect(await config(composure({ dev: { tunnel: { name: "bot-dev", hostname: "dev.example.com" } } }), {}, serve)).toEqual({ server: { allowedHosts: ["dev.example.com"] } });
+  });
+});
+
+describe("vite build", () => {
+  const root = fileURLToPath(new URL("./.tmp/build/", import.meta.url));
+  afterEach(() => rmSync(root, { recursive: true, force: true }));
+  /** Builds a bot whose files are `files`; resolves to the error, or undefined when it builds. */
+  async function failure(files: Record<string, string>, plugins: Plugin[]): Promise<string | undefined> {
+    for (const [name, content] of Object.entries(files)) {
+      mkdirSync(dirname(`${root}${name}`), { recursive: true });
+      writeFileSync(`${root}${name}`, content);
+    }
+    mkdirSync(root, { recursive: true });
+    return runBuild({ root, configFile: false, logLevel: "silent", plugins, build: { write: false } }).then(
+      () => undefined,
+      (error: Error) => error.message,
+    );
+  }
+  const app = `import { App } from "composurejs"\n`;
+
+  test("composure() alone says which plugin to add, unless the config says what to build", async () => {
+    expect(await failure({ "src/app.ts": `${app}export const app = new App()` }, [composure()])).toContain(
+      'Add server() from "@composurejs/vite" (Node, Bun) or cloudflare() from "@cloudflare/vite-plugin"',
+    );
+    expect(await failure({}, [composure(), { name: "mine", config: () => ({ build: { ssr: "src/app.ts" } }) }])).toBeUndefined();
+  });
+
+  test("server() fails when the App's module is missing, or does not export it", async () => {
+    const plugins = () => [composure(), server()];
+    expect(await failure({}, plugins())).toContain("src/app.tsx does not exist. Export the App from it, or name the module that does");
+    expect(await failure({ "src/app.ts": `${app}export const bot = new App()` }, plugins())).toContain(
+      "src/app.ts must export the App as `app` or as its default export; it exports bot",
+    );
+    for (const source of ["export const app = new App()", "export default new App()", `export * from "./bot.ts"`]) {
+      expect([source, await failure({ "src/app.ts": app + source, "src/bot.ts": `${app}export const app = new App()` }, plugins())]).toEqual([source, undefined]);
+    }
   });
 });

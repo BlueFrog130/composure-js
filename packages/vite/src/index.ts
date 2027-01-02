@@ -1,8 +1,10 @@
+import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { checkPlacement } from "composurejs/placement";
-import type { Plugin } from "vite";
-import { findApp, PLUGIN_NAME } from "./app-module.ts";
+import type { Plugin, UserConfig } from "vite";
+import { findApp, flatPlugins, PLUGIN_NAME } from "./app-module.ts";
 import { type DevOptions, setupDevLoop } from "./dev.ts";
+import { devLog } from "./dev-log.ts";
 import { describeBreaks, diffLock, type HandlerLock, inCi, LOCK_FILE, lockOf, readLock, writeLock } from "./lock.ts";
 import { HandlerTransformError, loadModule, parseModule, relativePath, type ShippedHandler, transformHandlers } from "./transform.ts";
 import { tunnelFor } from "./tunnel.ts";
@@ -37,6 +39,21 @@ export interface ComposureApi {
   app: string | undefined;
   /** The App module, absolute, once the config is resolved. */
   appFile(): string;
+  /** The `dev` option as given. */
+  dev: DevOptions | undefined;
+  /** In `vite dev`, what the Dev Loop found out for the App: `server()` serves it with these over its env. */
+  devVars: Record<string, string>;
+}
+
+/** The name of `server()`'s plugin. */
+const SERVER_PLUGIN = "composurejs:server";
+
+const ALONE =
+  'composure() only compiles the App; the plugin next to it serves and builds it. Add server() from "@composurejs/vite" (Node, Bun) or cloudflare() from "@cloudflare/vite-plugin" (Workers) to plugins.';
+
+/** Whether the config says what to build without a plugin's help. */
+function hasInput({ root = ".", build, environments, builder }: UserConfig): boolean {
+  return Boolean(build?.ssr || build?.lib || build?.rolldownOptions?.input || build?.rollupOptions?.input || environments || builder) || existsSync(resolve(root, "index.html"));
 }
 
 /** Line from 1, column from 0. */
@@ -63,14 +80,20 @@ export default function composure(options: ComposureOptions = {}): Plugin<Compos
   const shipped = new Map<string, Map<string, ShippedHandler[]>>();
   let devLock: HandlerLock | undefined;
   const devWarned = new Set<string>();
+  const devVars: Record<string, string> = {};
+  let alone = false;
   return {
     name: PLUGIN_NAME,
     // Before Oxc compiles TS and JSX, so hoisted handlers are copied as written.
     enforce: "pre",
-    api: { app: options.app, appFile: () => appFile },
+    api: { app: options.app, appFile: () => appFile, dev: options.dev, devVars },
 
-    // Vite's host check lets exactly the tunnel's host through.
-    config(_config, env) {
+    async config(config, env) {
+      // Only our own plugin is known by name: any other may be the one that builds the bot (ADR 0025).
+      alone = (await flatPlugins(config.plugins)).every((plugin) => plugin.name === PLUGIN_NAME);
+      // Vite would ask for an index.html.
+      if (alone && env.command === "build" && !hasInput(config)) throw new Error(ALONE);
+      // Vite's host check lets exactly the tunnel's host through.
       if (env.command !== "serve" || !options.dev) return undefined;
       const allowedHosts = tunnelFor(options.dev.tunnel)?.allowedHosts;
       return allowedHosts ? { server: { allowedHosts } } : undefined;
@@ -88,13 +111,21 @@ export default function composure(options: ComposureOptions = {}): Plugin<Compos
       command = config.command;
       lockFile = resolve(root, LOCK_FILE);
       appFile = findApp(root, options.app);
+      // A restarted server finds out again: the env files may have changed.
+      for (const name of Object.keys(devVars)) delete devVars[name];
     },
 
     configureServer(server) {
+      if (alone && server.httpServer && !process.env.VITEST) devLog(server.config.logger).warn(ALONE);
       // Under Vitest only with an injected transport: a test run must never reach Discord with the
       // developer's real token, whichever Vite config it loaded.
       if (!options.dev || (process.env.VITEST && !options.dev.transport)) return;
-      setupDevLoop(server, options.dev, appFile, () => composure({ include, placement: false, handlerLock: false }));
+      const served = server.config.plugins.some((plugin) => plugin.name === SERVER_PLUGIN);
+      setupDevLoop(server, options.dev, {
+        appFile,
+        hoist: () => composure({ include, placement: false, handlerLock: false }),
+        provide: served ? (name, value) => void (devVars[name] = value) : undefined,
+      });
     },
 
     transform(code, id) {
@@ -188,6 +219,7 @@ export default function composure(options: ComposureOptions = {}): Plugin<Compos
 
 export { composure, HandlerTransformError, transformHandlers };
 export { type AppConfig, findApp, importAppModule, readAppConfig, type SourceConfig } from "./app-module.ts";
+export { type EnvConfig, envProblems, findVariable, findWorkerVariable, isWorker, type Variable } from "./env.ts";
 export { server, SERVER_ENTRY, type ServerOptions } from "./server-plugin.ts";
 export type { DevOptions } from "./dev.ts";
 export type { NamedTunnelOption, Tunnel, TunnelOption, UrlTunnelOption } from "./tunnel.ts";
