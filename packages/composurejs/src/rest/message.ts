@@ -46,8 +46,9 @@ async function renderBody(input: MessageInput<object>, route: string | undefined
   let files: Upload[] = [];
   if (typeof inner === "string") json = textBody(inner);
   else if (inner instanceof Promise || isNode(inner)) ({ data: json, files } = await renderMessage((await inner) as JSX.Element, { route }));
-  else if (typeof inner !== "object" || inner === null) throw new ResponseError(`Cannot send ${typeof inner} as a message`);
-  else if (Object.getOwnPropertySymbols(inner).length > 0) throw new ResponseError("Update and deferrals only answer Interactions");
-  else json = checkBody(inner);
+  // A symbol marks an Update or a deferral.
+  else if (typeof inner !== "object" || inner === null || Object.getOwnPropertySymbols(inner).length > 0) {
+    throw new ResponseError("Send text, a View or a message body; Update and deferrals only answer Interactions");
+  } else json = checkBody(inner);
   return messageBody((ephemeral ? asEphemeral(json as Json) : json) as Json, files);
 }

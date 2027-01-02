@@ -135,8 +135,8 @@ describe("c.deferUpdate", () => {
     await answer(app, chatInput("x"));
     await answer(app, chatInput("y"));
     expect(entries.map((e) => (e.error as Error).message)).toEqual([
-      "deferUpdate needs a clicked message, which a Command and a modal opened by one do not have; answer with a new message",
-      "deferUpdate edits the component's message, which cannot become ephemeral",
+      "deferUpdate needs a clicked message; after a Command, or a modal it opened, answer with a new message",
+      "deferUpdate takes no Ephemeral: it edits the clicked message",
     ]);
   });
 });

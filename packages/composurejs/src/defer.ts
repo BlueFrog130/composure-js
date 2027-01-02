@@ -11,12 +11,11 @@ import { type Answer, asEphemeral, dataOf, type Deferral, deferralResponse, type
 import { messageBody } from "./rest/message.ts";
 import type { Env } from "./types.ts";
 
-/** What the user has while the answer is pending: a loading reply, or the clicked message as it was. */
-export interface Sent {
-  /** `deleted`: the loading reply made way for a private answer. */
-  kind: Deferral["kind"] | "deleted";
-  ephemeral: boolean;
-}
+/**
+ * What the user has while the answer is pending: a loading reply (`message`), or what was there
+ * before (`update`), which is also what is left once a loading reply made way for a private answer.
+ */
+export type Sent = { -readonly [K in keyof Deferral]: Deferral[K] };
 
 /** An Interaction's answer, and the Context it was made with. */
 export interface Answered<E extends Env> {
@@ -47,7 +46,7 @@ export function autoDeferOf<E extends Env>(built: Built<E>, interaction: Interac
   const { autoDefer } = ownerOf(built, interaction);
   if (autoDefer === false) return undefined;
   const kind = sourceMessage(interaction) ? "update" : "message";
-  return { wait: Math.max(0, built.autoDeferAfter - (Date.now() - receivedAt)), deferral: { kind, ephemeral: kind === "message" && autoDefer === "ephemeral" } };
+  return { wait: built.autoDeferAfter - (Date.now() - receivedAt), deferral: { kind, ephemeral: kind === "message" && autoDefer === "ephemeral" } };
 }
 
 /**
@@ -61,7 +60,7 @@ export async function finishDeferred<E extends Env>(built: Built<E>, { answer, c
   const { deferred } = answer;
   const ephemeral = deferred?.ephemeral ?? hasFlag(dataOf(answer), MessageFlags.Ephemeral);
   // A raw deferral (`{ type: 5 }`) that Auto Defer already sent: the handler finishes it itself.
-  if (!deferred && sent.kind !== "deleted" && answer.response.type === deferralResponse({ kind: sent.kind, ephemeral }).type && (sent.ephemeral || !ephemeral)) return;
+  if (!deferred && answer.response.type === deferralResponse(sent).type && (sent.ephemeral || !ephemeral)) return;
   // What replaces an answer that failed takes the loading reply's place; a click has none, so it is a
   // private follow-up and the message keeps its state (composure-rs ADR 0006).
   const report = (ready: Answer) => deliver(c, ready, ephemeral || sent.kind !== "message", sent);
@@ -111,7 +110,7 @@ async function deliver<E extends Env>(c: Context<E>, answer: Answer, ephemeral: 
     return;
   }
   if (response.type !== ResponseType.ChannelMessageWithSource) {
-    throw new ResponseError("A deferred Interaction can only be answered with a message: open a modal or launch an Activity before other slow work, or set autoDefer: false");
+    throw new ResponseError("Once deferred, only a message can answer: open a modal or launch an Activity before other slow work, or set autoDefer: false");
   }
   const isPrivate = ephemeral || hasFlag(data, MessageFlags.Ephemeral);
   const body = messageBody(isPrivate ? asEphemeral(data) : data, files);
@@ -123,7 +122,7 @@ async function deliver<E extends Env>(c: Context<E>, answer: Answer, ephemeral: 
     if (!answer.failed) c.log.warn({ msg: 'A public Auto Defer was answered ephemerally; set autoDefer: "ephemeral" on the Command' });
     // If this fails nothing private is sent: Discord turns a follow-up into an edit of the loading reply.
     await c.client.deleteOriginal();
-    sent.kind = "deleted";
+    sent.kind = "update";
   }
   await c.client.followup(body);
 }

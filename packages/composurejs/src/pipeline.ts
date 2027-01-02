@@ -54,7 +54,7 @@ export async function handleInteraction<E extends Env>(app: App<E>, request: Req
   const signed = await readSigned(built, request, options);
   if (signed instanceof Response) return signed;
   const { body: interaction, credentials } = signed;
-  if (!isInteraction(interaction)) return notAnInteraction();
+  if (!isInteraction(interaction)) return badRequest();
   if (interaction.type === InteractionType.Ping) return Response.json({ type: ResponseType.Pong });
 
   const log = withFields(built.logger, logFields(interaction));
@@ -106,18 +106,14 @@ async function readSigned<E extends Env>(built: Built<E>, request: Request, opti
   if (!signature || !timestamp) return notVerified();
   const body = await readBody(request);
   if (!body) return new Response("Payload Too Large", { status: 413 });
-  let credentials: Credentials;
-  try {
-    credentials = typeof options.credentials === "function" ? await options.credentials() : options.credentials;
-  } catch (error) {
-    built.logger.error({ msg: "Loading Credentials failed; retrying on the next request", error: serializeError(error) });
-    return serverError();
-  }
+  const given = options.credentials;
+  const credentials = await load("Credentials", () => (typeof given === "function" ? given() : given), built.logger).catch(serverError);
+  if (credentials instanceof Response) return credentials;
   if (!(await verifySignature(credentials.publicKey, signature, timestamp, body, { maxAge: built.maxSignatureAge }))) return notVerified();
   try {
     return { body: JSON.parse(decoder.decode(body)) as unknown, credentials };
   } catch {
-    return notAnInteraction();
+    return badRequest();
   }
 }
 
@@ -135,15 +131,19 @@ async function readBody(request: Request): Promise<Uint8Array | undefined> {
   return chunks.length === 1 ? chunks[0] : new Uint8Array(await new Blob(chunks).arrayBuffer());
 }
 
-/** The Bot Data, given or loaded; logs a failure. */
-async function dataFor<E extends Env>(options: HandleOptions<E>, log: Logger): Promise<DataOf<E>> {
+/** Runs a loader; a failure is logged and passed on. */
+async function load<T>(what: string, loader: () => MaybePromise<T>, log: Logger): Promise<T> {
   try {
-    return (options.loadData ? await options.loadData() : options.data) as DataOf<E>;
+    return await loader();
   } catch (error) {
-    log.error({ msg: "Loading Bot Data failed; retrying on the next request", error: serializeError(error) });
+    log.error({ msg: `Loading ${what} failed; retrying on the next request`, error: serializeError(error) });
     throw error;
   }
 }
+
+/** The Bot Data, given or loaded. */
+const dataFor = <E extends Env>(options: HandleOptions<E>, log: Logger): Promise<DataOf<E>> =>
+  load("Bot Data", () => (options.loadData ? options.loadData() : (options.data as DataOf<E>)), log);
 
 /**
  * Answers a Webhook Event request: 204 at once, the App's Event Handler as Background Work.
@@ -155,7 +155,7 @@ export async function handleEvent<E extends Env>(app: App<E>, request: Request, 
   const signed = await readSigned(built, request, options);
   if (signed instanceof Response) return signed;
   const { body, credentials } = signed;
-  if (!hasType(body)) return new Response("Not a webhook event", { status: 400 });
+  if (!hasType(body)) return badRequest();
   const { type, event } = body as { type: number; event?: unknown };
   const ack = new Response(null, { status: 204 });
   // 0 is Discord's PING; types this version does not know are ACKed and ignored.
@@ -244,14 +244,14 @@ function logFields(interaction: Interaction): Record<string, unknown> {
     user?: { id: string };
     guild_id?: string;
   };
-  const userId = (member?.user ?? user)?.id;
+  // What is undefined is not logged.
   return {
     interactionId: interaction.id,
     interactionType: interaction.type,
-    ...(data?.name && { command: data.name }),
-    ...(data?.custom_id && { handler: prefixOf(data.custom_id)[0] }),
-    ...(guild_id && { guildId: guild_id }),
-    ...(userId && { userId }),
+    command: data?.name,
+    handler: data?.custom_id && prefixOf(data.custom_id)[0],
+    guildId: guild_id,
+    userId: (member?.user ?? user)?.id,
   };
 }
 
@@ -261,4 +261,4 @@ const isInteraction = (value: unknown): value is Interaction => hasType(value) &
 
 const notVerified = () => new Response("Invalid request signature", { status: 401 });
 export const serverError = () => new Response("Internal Server Error", { status: 500 });
-const notAnInteraction = () => new Response("Not an Interaction", { status: 400 });
+const badRequest = () => new Response("Not an Interaction or Webhook Event", { status: 400 });

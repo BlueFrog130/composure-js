@@ -7,8 +7,11 @@
 export const SELECTS: readonly string[] = ["StringSelect", "UserSelect", "RoleSelect", "MentionableSelect", "ChannelSelect"];
 export const INPUTS: readonly string[] = [...SELECTS, "TextInput", "RadioGroup", "CheckboxGroup", "Checkbox", "FileUpload"];
 
-/** Every built-in tag (the PascalCase exports of `composurejs/components`). */
-export const TAGS: readonly string[] = [
+/**
+ * Every built-in tag (the PascalCase exports of `composurejs/components`). Like the table below, marked
+ * pure where bundlers see possible side effects: core uses only the two lists above.
+ */
+export const TAGS: readonly string[] = /* @__PURE__ */ [
   "Message",
   "Container",
   "Section",
@@ -23,8 +26,7 @@ export const TAGS: readonly string[] = [
   "Option",
   "Modal",
   "Label",
-  ...INPUTS,
-];
+].concat(INPUTS);
 
 /** A text child (a string that is not only whitespace), or `<br />`. */
 export const TEXT = "#text";
@@ -47,12 +49,12 @@ export const PLACEMENT: Readonly<Record<string, Placement>> = {
   Text: { children: [TEXT] },
   Button: { children: [TEXT] },
   Option: { children: [TEXT] },
-  Row: { children: ["Button", ...SELECTS] },
+  Row: { children: /* @__PURE__ */ ["Button"].concat(SELECTS) },
   StringSelect: { children: ["Option"] },
   RadioGroup: { children: ["Option"] },
   CheckboxGroup: { children: ["Option"] },
   Gallery: { children: ["Item"] },
-  Modal: { children: [TEXT, "Text", "Label"], hints: Object.fromEntries(INPUTS.map((t) => [t, "goes inside a <Label> in a <Modal>"])) },
+  Modal: { children: [TEXT, "Text", "Label"], hints: /* @__PURE__ */ Object.fromEntries(/* @__PURE__ */ INPUTS.map((t) => [t, "goes inside a <Label> in a <Modal>"])) },
   Label: { children: INPUTS, hints: { [TEXT]: "cannot go inside <Label>; use its text and description props" } },
 };
 

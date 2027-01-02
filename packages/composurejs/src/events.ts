@@ -53,11 +53,16 @@ export interface EventContextInit<E extends Env> {
   rest: RestOptions;
 }
 
-/** What an Event Handler receives besides the event: the Env, Bot Data and the Bot Client. */
+/** What an Event Handler receives besides the event, and every handler's `c` has too: the Env, Bot Data and the Bot Client. */
 export class EventContext<E extends Env = Env> {
+  /** Platform bindings, secrets and vars. */
   readonly env: BindingsOf<E>;
+  /** Bot Data, built once per isolate. */
   readonly data: DataOf<E>;
-  /** Structured logging with the event's type on every entry. */
+  /**
+   * Structured logging with the Interaction's fields (id, type, Command or handler, guild, user) or
+   * the event's type on every entry: `c.log.info({ msg: "Role granted", roleId })`.
+   */
   readonly log: Logger;
   readonly #init: EventContextInit<E>;
   #bot: BotClient | undefined;
@@ -69,13 +74,14 @@ export class EventContext<E extends Env = Env> {
     this.#init = init;
   }
 
+  /** REST authorized by the bot token, for the Endpoints in `composurejs/rest`. Throws when the Credentials have none. */
   get bot(): BotClient {
     const { token } = this.#init.credentials;
     if (!token) throw new CredentialsError("c.bot needs a bot token: set DISCORD_TOKEN (or Credentials.token)");
     return (this.#bot ??= new BotClient(token, this.#init.rest));
   }
 
-  /** More Background Work; rejections are logged. */
+  /** Runs `promise` as Background Work; rejections are logged. */
   waitUntil(promise: Promise<unknown>): void {
     const logged = promise.catch((error: unknown) => this.log.error({ msg: "Background Work failed", error: serializeError(error) }));
     this.#init.platform?.waitUntil?.(logged);

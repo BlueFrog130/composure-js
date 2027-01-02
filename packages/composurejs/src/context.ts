@@ -1,57 +1,29 @@
 import { type Entitlement, type Interaction, type Member, ResponseType, type User } from "./discord.ts";
-import { type Logger, serializeError } from "./log.ts";
-import type { Credentials } from "./credentials.ts";
-import { CredentialsError } from "./errors.ts";
+import { EventContext, type EventContextInit } from "./events.ts";
 import { deferredOutput, type DeferredOutput, Ephemeral, type EphemeralOutput, type Output, Reply } from "./response.ts";
-import { BotClient, type RestOptions } from "./rest/client.ts";
 import type { InteractionClient } from "./rest/interaction.ts";
 import { hasPermissions } from "./permissions.ts";
-import type { BindingsOf, DataOf, Env, MaybePromise, Platform, VariablesOf } from "./types.ts";
+import type { Env, MaybePromise, VariablesOf } from "./types.ts";
 
-export interface ContextInit<E extends Env, I extends Interaction> {
+export interface ContextInit<E extends Env, I extends Interaction> extends EventContextInit<E> {
   interaction: I;
-  env: BindingsOf<E>;
-  data: DataOf<E>;
-  platform: Platform | undefined;
-  logger: Logger;
-  credentials: Credentials;
   client: InteractionClient;
-  rest: RestOptions;
 }
 
 /** The `c` every handler receives. */
-export class Context<E extends Env = Env, I extends Interaction = Interaction> {
+export class Context<E extends Env = Env, I extends Interaction = Interaction> extends EventContext<E> {
   /** The Interaction, typed by its kind. */
   readonly interaction: I;
-  /** Platform bindings, secrets and vars. */
-  readonly env: BindingsOf<E>;
-  /** Bot Data, built once per isolate. */
-  readonly data: DataOf<E>;
-  /**
-   * Structured logging with this Interaction's fields (id, type, Command or handler, guild, user)
-   * on every entry: `c.log.info({ msg: "Role granted", roleId })`.
-   */
-  readonly log: Logger;
   /** REST authorized by this Interaction's token: follow-ups and the original response. */
   readonly client: InteractionClient;
-  readonly #init: ContextInit<E, I>;
   readonly #vars: Record<string, unknown> = {};
-  #bot: BotClient | undefined;
 
   constructor(init: ContextInit<E, I>) {
-    this.interaction = init.interaction;
-    this.env = init.env;
-    this.data = init.data;
-    this.log = init.logger;
-    this.client = init.client;
-    this.#init = init;
-  }
-
-  /** REST authorized by the bot token, for the Endpoints in `composurejs/rest`. Throws when the Credentials have none. */
-  get bot(): BotClient {
-    const { token } = this.#init.credentials;
-    if (!token) throw new CredentialsError("c.bot needs a bot token: set DISCORD_TOKEN (or Credentials.token)");
-    return (this.#bot ??= new BotClient(token, { ...this.#init.rest, route: this.client.route }));
+    const { interaction, client, rest } = init;
+    // A getter, read when `c.bot` is first used: dispatch has set the route by then.
+    super({ ...init, rest: Object.defineProperty({ ...rest }, "route", { get: () => client.route }) });
+    this.interaction = interaction;
+    this.client = client;
   }
 
   /**
@@ -128,15 +100,6 @@ export class Context<E extends Env = Env, I extends Interaction = Interaction> {
 
   get<K extends keyof VariablesOf<E> & string>(key: K): VariablesOf<E>[K] {
     return this.#vars[key] as VariablesOf<E>[K];
-  }
-
-  /** Runs `promise` as Background Work; rejections are logged. */
-  waitUntil(promise: Promise<unknown>): void {
-    const logged = promise.catch((error: unknown) => {
-      this.log.error({ msg: "Background Work failed", error: serializeError(error) });
-    });
-    // Without a platform waitUntil the work still runs, untracked.
-    this.#init.platform?.waitUntil?.(logged);
   }
 
   /** Answers with `output`, visible only to the invoking user. */

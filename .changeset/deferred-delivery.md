@@ -11,3 +11,5 @@ Deliver every deferred answer the same way, and never leave the user without one
 - Middleware that answers an autocomplete Interaction with a message shows no choices instead of an invalid answer.
 - `Update` and `c.deferUpdate` from a modal a Command opened are errors that say why.
 - Without a platform `waitUntil`, deferred work starts only once Discord accepted the deferral.
+
+When Discord refuses an answer sent through the callback endpoint, the log entry carries the failure as `error` (with its `status`, `code`, `route` and `errors`), as every other entry does, instead of spreading those fields over the entry.

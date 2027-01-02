@@ -50,7 +50,7 @@ describe("a slow Bot Data loader", () => {
       .mockResolvedValue({ greeting: "hello" });
     const { app, logs } = make(data, { loadTimeout: 20 });
     expect(await greetNow(app)).toMatchObject({ type: 4, data: { content: "Something went wrong.", flags: 64 } });
-    expect((logs.entries[0]?.error as Error).message).toBe("The App's data loader did not finish within 20ms (loadTimeout)");
+    expect((logs.entries[0]?.error as Error).message).toBe("The App's data loader took longer than 20ms (loadTimeout)");
     expect(await greetNow(app)).toMatchObject({ data: { content: "hello" } });
   });
 });

@@ -103,7 +103,7 @@ export function checkBody<T extends object>(body: T): T {
     throw new ResponseError("A Components V2 message (IS_COMPONENTS_V2) cannot carry content or embeds");
   }
   // Discord counts characters, not UTF-16 units.
-  const length = content && content.length > LIMITS.contentLength ? [...content].length : 0;
+  const { length } = [...(content || "")];
   if (length > LIMITS.contentLength) throw new ResponseError(`Text is ${length} characters; the limit is ${LIMITS.contentLength}`);
   return body;
 }
@@ -119,7 +119,7 @@ export function asEdit(body: Json, shown: Shown = {}): Json {
   const wasV2 = hasFlag(shown, MessageFlags.IsComponentsV2);
   if (hasFlag(body, MessageFlags.IsComponentsV2)) {
     if (!wasV2) rest = { ...(shown.content && { content: null }), ...(shown.embeds?.length && { embeds: [] }), ...rest };
-  } else if (wasV2 && rest.content && !(rest.embeds as unknown[] | undefined)?.length) {
+  } else if (wasV2 && rest.content) {
     const { content, components = [], ...other } = rest;
     rest = { ...other, components: [{ type: 10, content }, ...(components as unknown[])] };
     flags |= MessageFlags.IsComponentsV2;
@@ -153,7 +153,7 @@ export async function toAnswer(output: Output | undefined | void, interaction: I
   if (has(output, EPHEMERAL)) {
     const inner = output[EPHEMERAL];
     if (has(inner, DEFER)) {
-      if (inner[DEFER].kind === "update") throw new ResponseError("deferUpdate edits the component's message, which cannot become ephemeral");
+      if (inner[DEFER].kind === "update") throw new ResponseError("deferUpdate takes no Ephemeral: it edits the clicked message");
       return toAnswer(deferredOutput({ ...inner[DEFER], ephemeral: true }), interaction, route);
     }
     const answer = messageOnly("Ephemeral", await toAnswer(inner, interaction, route));
@@ -219,5 +219,5 @@ function update(answer: Answer, interaction: Interaction): Answer {
 
 /** Only a click, or a modal opened by one, has a message to update. */
 function checkUpdates(what: string, interaction: Interaction): void {
-  if (!sourceMessage(interaction)) throw new ResponseError(`${what} needs a clicked message, which a Command and a modal opened by one do not have; answer with a new message`);
+  if (!sourceMessage(interaction)) throw new ResponseError(`${what} needs a clicked message; after a Command, or a modal it opened, answer with a new message`);
 }
