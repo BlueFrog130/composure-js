@@ -33,6 +33,12 @@ describe("REST Endpoints against the OpenAPI spec", () => {
     expect(op!.operationId).toBe(route.op);
   });
 
+  test("operations.d.ts, which types route(), is generated from this spec", () => {
+    const types = readFileSync(new URL("../src/rest/operations.d.ts", import.meta.url), "utf8");
+    for (const o of operations) expect(types).toContain(`  ${o.operationId}: ["${o.method}", "${o.path}"];\n`);
+    expect(types.match(/^ {2}\w+: \[/gm)).toHaveLength(operations.length);
+  });
+
   test.each(Object.entries(OUT_OF_SCOPE))("out-of-scope prefix %s still exists (%s)", (prefix) => {
     expect(operations.some((o) => o.path.startsWith(prefix))).toBe(true);
   });

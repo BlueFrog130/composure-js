@@ -7,7 +7,8 @@ export const TIMESTAMP_HEADER = "X-Signature-Timestamp";
 const keys = new Map<string, Promise<CryptoKey>>();
 const encoder = new TextEncoder();
 
-function importPublicKey(hex: string): Promise<CryptoKey> {
+/** The public key as a CryptoKey. Rejects with {@link CredentialsError} when it is malformed. */
+export function importPublicKey(hex: string): Promise<CryptoKey> {
   let key = keys.get(hex);
   if (!key) {
     const bytes = hex.length === 64 ? fromHex(hex) : undefined;

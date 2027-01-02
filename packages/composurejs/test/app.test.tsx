@@ -1,5 +1,5 @@
 import { describe, expect, test, vi } from "vitest";
-import { App, AppConfigError, command, Ephemeral, Text, UserError } from "composurejs";
+import { App, AppConfigError, command, credentialsFromEnv, Ephemeral, Text, UserError } from "composurejs";
 import { answer, chatInput, recordLogs, TestKey, TestPlatform } from "composurejs/testing";
 
 const ping = command({ name: "ping", description: "Pong", handler: () => "pong" });
@@ -201,6 +201,47 @@ describe("credentials and Bot Data", () => {
     const app = new App().command(ping);
     const res = await app.fetch(await key.request(JSON.stringify(chatInput("ping").build())), { DISCORD_PUBLIC_KEY: key.publicKey });
     expect(res.status).toBe(200);
+  });
+
+  test("credentialsFromEnv trims values, and names DISCORD_PUBLIC_KEY when it is missing or malformed without repeating it", () => {
+    const publicKey = "aB".repeat(32);
+    expect(credentialsFromEnv({ DISCORD_PUBLIC_KEY: ` ${publicKey}\n`, DISCORD_TOKEN: "token\r\n", DISCORD_APPLICATION_ID: " " })).toEqual({
+      publicKey,
+      token: "token",
+      applicationId: undefined,
+    });
+    expect(() => credentialsFromEnv({ DISCORD_PUBLIC_KEY: "\n" })).toThrow("DISCORD_PUBLIC_KEY is not set");
+    for (const value of ["a.bot.token", "ab".repeat(31), "zz".repeat(32)]) {
+      expect(() => credentialsFromEnv({ DISCORD_PUBLIC_KEY: value })).toThrow(
+        /^DISCORD_PUBLIC_KEY is not a public key: expected 64 hex characters \(General Information → Public Key\)$/,
+      );
+    }
+  });
+
+  test("checkCredentials loads the Credentials the first request uses, without Bot Data; a failure is logged and not cached", async () => {
+    const key = await TestKey.generate();
+    const { logger, entries } = recordLogs();
+    let publicKey = "zz";
+    const credentials = vi.fn(async () => {
+      if (publicKey === "zz") throw new Error("vault sealed");
+      return { publicKey };
+    });
+    const data = vi.fn(() => undefined);
+    const app = new App({ logger, credentials, data }).command(ping);
+    await app.checkCredentials({});
+    expect(entries).toMatchObject([{ level: "error", error: { message: "vault sealed" } }]);
+    publicKey = key.publicKey;
+    await app.checkCredentials({});
+    expect(data).not.toHaveBeenCalled();
+    expect((await app.fetch(await key.request(JSON.stringify(chatInput("ping").build())))).status).toBe(200);
+    expect(credentials).toHaveBeenCalledTimes(2);
+    expect(entries).toHaveLength(1);
+  });
+
+  test("checkCredentials checks a custom loader's key", async () => {
+    const { logger, entries } = recordLogs();
+    await new App({ logger, credentials: { publicKey: "zz" } }).checkCredentials({});
+    expect(entries).toMatchObject([{ error: { message: "Public key must be 64 hex characters" } }]);
   });
 
   test("a missing or malformed public key answers 500", async () => {
