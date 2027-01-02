@@ -1,3 +1,6 @@
+// The static placement check (ADR 0023): walks a module's ESTree program (oxc's in @composurejs/vite,
+// ESLint's or oxlint's in @composurejs/eslint-plugin), and the modules it imports function components
+// from through the caller's `load` (ADR 0032), for built-in tags that break the rules in rules.ts.
 import { accessoryError, placementError, TAGS, TEXT } from "./rules.ts";
 
 /** An ESTree node, as oxc, espree and typescript-eslint produce them. */

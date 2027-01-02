@@ -1,4 +1,5 @@
-// Discord's markdown for what bots write most: mentions, timestamps, and text shown as it was typed.
+// Discord's markdown for what bots write most: mentions, timestamps, text shown as it was typed, and
+// blocks of several lines.
 
 type HasId = string | { readonly id: string };
 const idOf = (target: HasId) => (typeof target === "string" ? target : target.id);

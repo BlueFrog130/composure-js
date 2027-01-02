@@ -1,18 +1,13 @@
-// Placement rules for the static checks (ADR 0023): which built-in tags may go directly inside
-// which. The render walk enforces the same rules when a View renders; test/placement.test.tsx renders
-// every pair against this table so the two cannot drift. `checkPlacement` walks an ESTree program
-// (oxc's in @composurejs/vite, ESLint's or oxlint's in @composurejs/eslint-plugin), and the modules it
-// imports function components from through the caller's `load` (ADR 0032).
-
+// The placement rules (ADR 0023): which built-in tags may go directly inside which. Only the build
+// and the lint rule use this table (check.ts). Rendering enforces the same rules itself, so that
+// bots do not bundle the table: change one here and in jsx/render.ts together.
+// test/placement.test.tsx renders every pair against the table, so the two cannot drift.
 import { ACCESSORY, INPUTS, SELECTS } from "../tags.ts";
 
 export { ACCESSORY, INPUTS, SELECTS };
 
-/**
- * Every built-in tag (the PascalCase exports of `composurejs`). Like the table below, marked pure
- * where bundlers see possible side effects: core uses only the lists above.
- */
-export const TAGS: readonly string[] = /* @__PURE__ */ [
+/** Every built-in tag: the PascalCase exports of `composurejs`. */
+export const TAGS: readonly string[] = [
   "Message",
   "Container",
   "Section",
@@ -27,7 +22,8 @@ export const TAGS: readonly string[] = /* @__PURE__ */ [
   "Option",
   "Modal",
   "Label",
-].concat(INPUTS);
+  ...INPUTS,
+];
 
 /** A text child (a string that is not only whitespace), or `<br />`. */
 export const TEXT = "#text";
@@ -50,12 +46,12 @@ export const PLACEMENT: Readonly<Record<string, Placement>> = {
   Text: { children: [TEXT] },
   Button: { children: [TEXT] },
   Option: { children: [TEXT] },
-  Row: { children: /* @__PURE__ */ ["Button"].concat(SELECTS) },
+  Row: { children: ["Button", ...SELECTS] },
   StringSelect: { children: ["Option"] },
   RadioGroup: { children: ["Option"] },
   CheckboxGroup: { children: ["Option"] },
   Gallery: { children: ["Item"] },
-  Modal: { children: [TEXT, "Text", "Label"], hints: /* @__PURE__ */ Object.fromEntries(/* @__PURE__ */ INPUTS.map((t) => [t, "goes inside a <Label> in a <Modal>"])) },
+  Modal: { children: [TEXT, "Text", "Label"], hints: Object.fromEntries(INPUTS.map((t) => [t, "goes inside a <Label> in a <Modal>"])) },
   Label: { children: INPUTS, hints: { [TEXT]: "cannot go inside <Label>; use its text and description props" } },
 };
 
