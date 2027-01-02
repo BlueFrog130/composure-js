@@ -6,9 +6,11 @@
 import type { APIInteractionDataResolved, APIMessageComponentInteraction, APIModalSubmitInteraction } from "discord-api-types/v10";
 import { decodeValue, encodeValue, FAIL, type Fail, joinFields, prefixOf, splitFields } from "./codec.ts";
 import type { Context } from "./context.ts";
+import { InteractionType } from "./discord.ts";
 import { RenderError, UserError } from "./errors.ts";
 import { resolveUser } from "./options.ts";
 import type { Output } from "./response.ts";
+import { ComponentType } from "./tags.ts";
 import type { Env, MaybePromise, RegisteredEnv } from "./types.ts";
 
 export type ComponentContext<E extends Env = RegisteredEnv> = Context<E, APIMessageComponentInteraction>;
@@ -157,9 +159,10 @@ export async function dispatchHandler(c: Context<any, any>, customId: string): P
   const interaction = c.interaction as APIMessageComponentInteraction | APIModalSubmitInteraction;
   const data = interaction.data as { component_type?: number; values?: unknown; components?: unknown[]; resolved?: APIInteractionDataResolved };
   const values: unknown[] = Array.isArray(data.values) ? data.values : [];
-  // Types 5 to 8 choose entities; the others, and ones this version does not know, pass values as sent.
-  let extra: unknown = data.component_type! >= 5 && data.component_type! <= 8 ? resolveEntities(data.component_type, values, data.resolved) : values;
-  if (interaction.type === 5) {
+  // These types choose entities; the others, and ones this version does not know, pass values as sent.
+  let extra: unknown =
+    data.component_type! >= ComponentType.UserSelect && data.component_type! <= ComponentType.ChannelSelect ? resolveEntities(data.component_type, values, data.resolved) : values;
+  if (interaction.type === InteractionType.ModalSubmit) {
     const submitted = modalValues(data.components, data.resolved);
     extra = handler.form?.()?.[SUBMITTED]?.(submitted) ?? submitted;
   }
@@ -247,23 +250,23 @@ function resolveEntities(type: number | undefined, ids: readonly unknown[], reso
   return ids.map((id) => resolveEntity(type, String(id), resolved)).filter(Boolean);
 }
 
-/** A selected id as the entity Discord resolved it, by select type (5 user, 6 role, 7 mentionable, 8 channel). */
+/** A selected id as the entity Discord resolved it, by the type of the select. */
 function resolveEntity(type: number | undefined, id: string, resolved: APIInteractionDataResolved | undefined): unknown {
   switch (type) {
-    case 5:
+    case ComponentType.UserSelect:
       return resolveUser(id, resolved);
-    case 6:
+    case ComponentType.RoleSelect:
       return resolved?.roles?.[id];
-    case 7:
+    case ComponentType.MentionableSelect:
       return resolveUser(id, resolved) ?? resolved?.roles?.[id];
-    case 8:
+    case ComponentType.ChannelSelect:
       return resolved?.channels?.[id];
   }
   return undefined;
 }
 
 function valueOf(input: Submitted, resolved: APIInteractionDataResolved | undefined): unknown {
-  if (input.type === 19) return (input.values ?? []).map((id) => resolved?.attachments?.[id as string]).filter(Boolean);
+  if (input.type === ComponentType.FileUpload) return (input.values ?? []).map((id) => resolved?.attachments?.[id as string]).filter(Boolean);
   if (typeof input.value === "boolean") return input.value;
   if (Array.isArray(input.values)) return input.values;
   return typeof input.value === "string" && input.value !== "" ? input.value : undefined;

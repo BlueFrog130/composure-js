@@ -11,6 +11,7 @@ import type {
 } from "discord-api-types/v10";
 import type { ChatInputInteraction, Interaction, Member, User } from "../discord.ts";
 import { type Attachment, OptionType, type PartialChannel, type ResolvedMember, type Role } from "../options.ts";
+import { ComponentType } from "../tags.ts";
 
 export const TEST_APPLICATION_ID = "1052322265397739523";
 export const TEST_GUILD_ID = "798662131062931547";
@@ -341,12 +342,14 @@ class ComponentBuilder extends ResolvingBuilder<APIMessageComponentInteraction> 
    * What was chosen, making this a select (string select unless `componentType` says otherwise).
    * Entities are resolved as Discord sends them; in a mentionable select (7), one with a `name` is a role.
    */
-  values(values: readonly Chosen[], componentType = 3): this {
+  values(values: readonly Chosen[], componentType: number = ComponentType.StringSelect): this {
     this.#values = values.map((value) => {
-      if (typeof value === "string" && componentType < 5) return value;
+      if (typeof value === "string" && componentType < ComponentType.UserSelect) return value;
       const entity = typeof value === "string" ? { id: value } : value;
-      if (componentType === 8) return this.resolveChannel(entity as WithId<PartialChannel>);
-      return componentType === 6 || (componentType === 7 && "name" in entity) ? this.resolveRole(entity as WithId<Role>) : this.resolveUser(entity as WithId<User>);
+      if (componentType === ComponentType.ChannelSelect) return this.resolveChannel(entity as WithId<PartialChannel>);
+      return componentType === ComponentType.RoleSelect || (componentType === ComponentType.MentionableSelect && "name" in entity)
+        ? this.resolveRole(entity as WithId<Role>)
+        : this.resolveUser(entity as WithId<User>);
     });
     this.#componentType = componentType;
     return this;
@@ -362,7 +365,7 @@ class ComponentBuilder extends ResolvingBuilder<APIMessageComponentInteraction> 
     const resolved = this.resolvedData();
     return this.#values
       ? { custom_id: this.customId, component_type: this.#componentType, values: this.#values, ...(resolved && { resolved }) }
-      : { custom_id: this.customId, component_type: 2 };
+      : { custom_id: this.customId, component_type: ComponentType.Button };
   }
 
   protected override extra(): Data {
@@ -391,12 +394,12 @@ class ModalSubmitBuilder extends ResolvingBuilder<APIModalSubmitInteraction> {
   field(customId: string, value: SubmittedValue): this {
     const component =
       typeof value === "boolean"
-        ? { type: 23, custom_id: customId, value }
+        ? { type: ComponentType.Checkbox, custom_id: customId, value }
         : Array.isArray(value)
-          ? { type: 3, custom_id: customId, values: value }
+          ? { type: ComponentType.StringSelect, custom_id: customId, values: value }
           : value === null
-            ? { type: 21, custom_id: customId, value: null }
-            : { type: 4, custom_id: customId, value };
+            ? { type: ComponentType.RadioGroup, custom_id: customId, value: null }
+            : { type: ComponentType.TextInput, custom_id: customId, value };
     return this.#put(component);
   }
 
@@ -406,43 +409,43 @@ class ModalSubmitBuilder extends ResolvingBuilder<APIModalSubmitInteraction> {
     this.#shown.set(inputName(custom_id), { type, custom_id });
     const picked = [...options.filter((o) => o.default).map((o) => o.value as string), ...default_values.map(({ id }) => id)];
     switch (type) {
-      case 4:
+      case ComponentType.TextInput:
         return this.#put({ custom_id, value: value ?? shown.value ?? "" });
-      case 21:
+      case ComponentType.RadioGroup:
         return this.#put({ custom_id, value: value === undefined ? (picked[0] ?? null) : value });
-      case 23:
+      case ComponentType.Checkbox:
         return this.#put({ custom_id, value: value ?? shown.default ?? false });
     }
     const values = value === undefined ? picked : Array.isArray(value) ? value : value ? [String(value)] : [];
     for (const id of values) {
-      const role = type === 6 || default_values.some((d) => d.id === id && d.type === "role");
+      const role = type === ComponentType.RoleSelect || default_values.some((d) => d.id === id && d.type === "role");
       if (role) this.resolveRole({ id });
-      else if (type === 5 || type === 7) this.resolveUser({ id });
-      else if (type === 8) this.resolveChannel({ id });
-      else if (type === 19) this.resolveAttachment({ id });
+      else if (type === ComponentType.UserSelect || type === ComponentType.MentionableSelect) this.resolveUser({ id });
+      else if (type === ComponentType.ChannelSelect) this.resolveChannel({ id });
+      else if (type === ComponentType.FileUpload) this.resolveAttachment({ id });
     }
     return this.#put({ custom_id, values });
   }
 
   #put(component: Data): this {
     const name = inputName(component.custom_id as string);
-    this.#inputs.set(name, { type: 18, component: { ...component, ...this.#shown.get(name) } });
+    this.#inputs.set(name, { type: ComponentType.Label, component: { ...component, ...this.#shown.get(name) } });
     return this;
   }
 
   /** Users chosen in a `<UserSelect>` (or a Form's `field.user`), resolved as Discord sends them. */
   users(customId: string, users: WithId<User>[]): this {
-    return this.#put({ type: 5, custom_id: customId, values: users.map((u) => this.resolveUser(u)) });
+    return this.#put({ type: ComponentType.UserSelect, custom_id: customId, values: users.map((u) => this.resolveUser(u)) });
   }
 
   /** Roles chosen in a `<RoleSelect>` (or a Form's `field.role`), resolved as Discord sends them. */
   roles(customId: string, roles: WithId<Role>[]): this {
-    return this.#put({ type: 6, custom_id: customId, values: roles.map((r) => this.resolveRole(r)) });
+    return this.#put({ type: ComponentType.RoleSelect, custom_id: customId, values: roles.map((r) => this.resolveRole(r)) });
   }
 
   /** Files uploaded to a `<FileUpload>`. */
   files(customId: string, attachments: WithId<Attachment>[]): this {
-    return this.#put({ type: 19, custom_id: customId, values: attachments.map((a) => this.resolveAttachment(a)) });
+    return this.#put({ type: ComponentType.FileUpload, custom_id: customId, values: attachments.map((a) => this.resolveAttachment(a)) });
   }
 
   /** Opened from a component on this message, so the submit can Update it. */

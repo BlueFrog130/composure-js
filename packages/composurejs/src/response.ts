@@ -4,6 +4,7 @@ import { ResponseError } from "./errors.ts";
 import type { JSX } from "./jsx-runtime.ts";
 import { isNode } from "./jsx/node.ts";
 import { allowedMentions, LIMITS, render } from "./jsx/render.ts";
+import { ComponentType } from "./tags.ts";
 
 const EPHEMERAL = Symbol.for("composurejs.ephemeral");
 const UPDATE = Symbol.for("composurejs.update");
@@ -121,7 +122,7 @@ export function asEdit(body: Json, shown: Shown = {}): Json {
     if (!wasV2) rest = { ...(shown.content && { content: null }), ...(shown.embeds?.length && { embeds: [] }), ...rest };
   } else if (wasV2 && rest.content) {
     const { content, components = [], ...other } = rest;
-    rest = { ...other, components: [{ type: 10, content }, ...(components as unknown[])] };
+    rest = { ...other, components: [{ type: ComponentType.Text, content }, ...(components as unknown[])] };
     flags |= MessageFlags.IsComponentsV2;
   }
   return flags ? { ...rest, flags } : rest;
