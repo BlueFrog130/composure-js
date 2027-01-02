@@ -1,4 +1,4 @@
-import type { RESTPostAPIApplicationCommandsJSONBody } from "discord-api-types/v10";
+import type { APIMessageComponentInteraction, APIModalSubmitInteraction, RESTPostAPIApplicationCommandsJSONBody } from "discord-api-types/v10";
 import type { AnyCommand } from "./command.ts";
 import type { AllowedMentions } from "./components.ts";
 import type { Context } from "./context.ts";
@@ -63,6 +63,15 @@ export interface ScopedDefinition {
 /** Renders what the user sees when a handler throws. At most one per App tree. */
 export type ErrorRenderer<E extends Env = RegisteredEnv> = (error: unknown, c: Context<E>) => MaybePromise<Output>;
 
+/**
+ * Answers a component or modal submit whose `custom_id` no handler wrote; `undefined` leaves it to
+ * the Fallback ("This message is outdated."). At most one per App tree.
+ */
+export type CustomIdHandler<E extends Env = RegisteredEnv> = (
+  c: Context<E, APIMessageComponentInteraction | APIModalSubmitInteraction>,
+  customId: string,
+) => MaybePromise<Output | undefined>;
+
 /** Anything an App lists. */
 export type Route<E extends Env = RegisteredEnv> = AnyCommand<E> | App<E>;
 
@@ -83,6 +92,7 @@ export interface Built<E extends Env = RegisteredEnv> {
   /** The root App's middleware: for Interactions no Command answers, and every component and modal submit. */
   middleware: Middleware<E>[];
   onError: ErrorRenderer<E> | undefined;
+  onCustomId: CustomIdHandler<E> | undefined;
   logger: Logger;
   maxSignatureAge: number;
   transport: Transport;
@@ -133,6 +143,7 @@ export class App<E extends Env = RegisteredEnv> {
   readonly #routes: Route<E>[] = [];
   readonly #middleware: Middleware<E>[] = [];
   #onError: ErrorRenderer<E> | undefined;
+  #onCustomId: CustomIdHandler<E> | undefined;
   #events: EventHandler<E> | undefined;
   #built: { at: number; built: Built<E> } | undefined;
   readonly #credentials = new Loaded<Credentials>();
@@ -168,6 +179,23 @@ export class App<E extends Env = RegisteredEnv> {
   onError(renderer: ErrorRenderer<E>): this {
     if (this.#onError) throw new AppConfigError("onError is already set on this App");
     this.#onError = renderer;
+    generation++;
+    return this;
+  }
+
+  /**
+   * Answers clicks, selections and modal submits whose `custom_id` no handler wrote: buttons sent by
+   * the bot before it used composurejs, and `customId` props. Return `undefined` for one it does not
+   * know. Ids of handlers, removed ones included, never get here, except a removed `named()` handler
+   * sent outside any Command. Runs inside the root App's middleware. At most one App in a tree may set it.
+   *
+   * ```ts
+   * app.onCustomId((c, id) => (id.startsWith("vote_") ? vote(c, id.slice(5)) : undefined))
+   * ```
+   */
+  onCustomId(handler: CustomIdHandler<E>): this {
+    if (this.#onCustomId) throw new AppConfigError("onCustomId is already set on this App");
+    this.#onCustomId = handler;
     generation++;
     return this;
   }
@@ -284,6 +312,7 @@ export class App<E extends Env = RegisteredEnv> {
       routes: new Map(),
       middleware: [...this.#middleware],
       onError: undefined,
+      onCustomId: undefined,
       logger,
       maxSignatureAge: this.#options.maxSignatureAge ?? 300,
       transport: this.#options.transport ?? fetchTransport,
@@ -296,6 +325,7 @@ export class App<E extends Env = RegisteredEnv> {
     };
     const seen = new Map<string, string>();
     let onErrorAt: string | undefined;
+    let onCustomIdAt: string | undefined;
     let eventsAt: string | undefined;
     let entryPoint: { name: string; at: string } | undefined;
 
@@ -310,6 +340,11 @@ export class App<E extends Env = RegisteredEnv> {
         if (onErrorAt) throw new AppConfigError(`onError is set twice in one App tree: at ${onErrorAt} and at ${path}`);
         onErrorAt = path;
         built.onError = app.#onError;
+      }
+      if (app.#onCustomId) {
+        if (onCustomIdAt) throw new AppConfigError(`onCustomId is set twice in one App tree: at ${onCustomIdAt} and at ${path}`);
+        onCustomIdAt = path;
+        built.onCustomId = app.#onCustomId;
       }
       if (app.#events) {
         // A bot has one events URL (composure-rs ADR 0013).

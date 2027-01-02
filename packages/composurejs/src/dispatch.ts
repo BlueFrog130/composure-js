@@ -7,14 +7,14 @@ import type {
   APIInteractionDataResolved,
   APIMessage,
 } from "discord-api-types/v10";
-import type { Built, RouteEntry } from "./app.ts";
+import type { Built, CustomIdHandler, RouteEntry } from "./app.ts";
 import { FAIL, ROUTE_KEY_LENGTH, splitRoute } from "./codec.ts";
 import type { AnyCommand, AutoDeferSetting, Command } from "./command.ts";
 import type { Context } from "./context.ts";
 import { type Interaction, type InteractionResponse, InteractionType, ResponseType } from "./discord.ts";
 import { GENERIC_ERROR_MESSAGE } from "./error-renderer.ts";
 import { InvalidOptionsError, UnknownCommandError } from "./errors.ts";
-import { dispatchHandler } from "./handlers.ts";
+import { dispatchHandler, isHandlerId } from "./handlers.ts";
 import { isNode } from "./jsx/node.ts";
 import { LIMITS } from "./jsx/render.ts";
 import { runChain } from "./middleware.ts";
@@ -43,6 +43,9 @@ export function dispatch<E extends Env>(built: Built<E>, c: Context<E>): Promise
       case InteractionType.ModalSubmit: {
         const output = route !== undefined && !entry ? FAIL : await dispatchHandler(c, customId);
         if (output !== FAIL) return rerender(output, interaction);
+        const { custom_id } = interaction.data;
+        const other = isHandlerId(custom_id) ? undefined : await built.onCustomId?.(c as Parameters<CustomIdHandler<E>>[0], custom_id);
+        if (other !== undefined) return rerender(other, interaction);
         // An unknown handler id or route, or captures that no longer decode: the Fallback (ADR 0015).
         c.log.debug({ msg: "Fallback" });
         return Ephemeral(OUTDATED_MESSAGE);

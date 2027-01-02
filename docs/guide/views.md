@@ -167,6 +167,21 @@ export const RoleMenu = ({ role }: { role: string }) => (
 
 A handler is registered when its module loads, so every module with handlers must be in the bundle when the first click arrives. A handler in a module loaded with `import()` is unknown until something loads it, and clicks before that answer "This message is outdated.". Import modules with handlers statically; on Workers and in the Default Server everything is one bundle anyway.
 
+## Buttons from another library
+
+Messages your bot sent before it used composurejs still have their old `custom_id`s. `app.onCustomId` answers the ones no handler wrote, so their buttons, selects and modals keep working:
+
+```tsx twoslash
+import { App, Text } from "composurejs"
+// ---cut---
+export const app = new App().onCustomId((c, id) => {
+  const [kind, poll] = id.split("_")
+  return kind === "vote" ? <Text>Voted in {poll}</Text> : undefined
+})
+```
+
+Return `undefined` for an id you don't know, and the user sees "This message is outdated.". Returned markup updates the message, as from `onClick`. What was selected or submitted is in `c.interaction.data`. Ids of your own handlers don't arrive here, even after a handler is gone; the one exception is a removed `named()` handler in a message sent outside any Command. It runs the root App's middleware, and one App in a tree may set it. It also gets clicks on a `customId` you wrote yourself.
+
 ## Selects and modals
 
 A select's values are typed from its `options`:

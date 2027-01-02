@@ -1,4 +1,4 @@
-export { App, type AppOptions, type ErrorRenderer, type Route, type ScopedDefinition } from "./app.ts";
+export { App, type AppOptions, type CustomIdHandler, type ErrorRenderer, type Route, type ScopedDefinition } from "./app.ts";
 export {
   type AnyCommand,
   type AutoDeferSetting,

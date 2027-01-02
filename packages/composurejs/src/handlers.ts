@@ -131,6 +131,16 @@ export function uncompiledHandler(prop: string): RenderError {
   );
 }
 
+/**
+ * Whether a handler wrote `customId`, one this version may no longer have: a registered id, a
+ * generated one, or one marked with an Owning Route. A named() handler that is gone and was sent
+ * outside any Command left nothing to tell it by.
+ */
+export function isHandlerId(customId: string): boolean {
+  const [id] = prefixOf(customId);
+  return registry.has(id) || /^_[\w-]{7}$|^[\w-]{1,32}~[0-9a-z]{5}[01]?$/.test(id);
+}
+
 /** Runs the handler a `custom_id` addresses; FAIL when it is unknown or its values do not decode (the Fallback answers). */
 export async function dispatchHandler(c: Context<any, any>, customId: string): Promise<Output | Fail> {
   const [id, rest] = prefixOf(customId);
