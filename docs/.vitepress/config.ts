@@ -14,7 +14,7 @@ export default defineConfig({
   transformHead: pageHead,
   buildEnd: writeLlms,
   head: [["link", { rel: "icon", type: "image/svg+xml", href: "/composure-js/logo.svg" }]],
-  srcExclude: ["**/README.md", "PRODUCT.md", "DESIGN.md", "adr/**", "agents/**"],
+  srcExclude: ["**/README.md", "PRODUCT.md", "ARCHITECTURE.md", "adr/**", "agents/**"],
   markdown: {
     codeTransformers: [
       transformerTwoslash({

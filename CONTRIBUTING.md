@@ -9,8 +9,9 @@ pnpm size        # bundle budgets
 pnpm -C docs build                 # the guide; type-checks every twoslash snippet
 ```
 
-Read `CONTEXT.md` (the words) and the ADRs in `docs/adr/` (the decisions) before changing behavior;
-record a new decision as the next ADR.
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) says how it works and where each part is. Read
+`CONTEXT.md` (the words) and the ADRs in [docs/adr](docs/adr/README.md) (the decisions) before
+changing behavior; record a new decision as the next ADR. The rules to keep to are in `CLAUDE.md`.
 
 ## Releasing
 

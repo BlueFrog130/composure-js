@@ -9,7 +9,9 @@ This repo's glossary is **`CONTEXT.md`** at the root (it plays the role the skil
 ```
 /
 ├── CONTEXT.md        ← the glossary
+├── docs/ARCHITECTURE.md  ← where things are
 ├── docs/adr/
+│   ├── README.md     ← the index
 │   ├── 0001-*.md
 │   └── ...
 └── packages/
@@ -20,7 +22,8 @@ When a skill says `GLOSSARY.md`, read and write `CONTEXT.md`. Never create a `GL
 ## Before exploring, read these
 
 - **`CONTEXT.md`** at the repo root.
-- **`docs/adr/`**: read ADRs that touch the area you're about to work in.
+- **`docs/ARCHITECTURE.md`**: how it works, and which file does what.
+- **`docs/adr/`**: read ADRs that touch the area you're about to work in (`README.md` lists them by topic).
 
 ## Use the glossary's vocabulary
 
