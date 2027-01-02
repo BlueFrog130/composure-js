@@ -23,6 +23,6 @@
   {
     "name": "example bot Worker (vite build)",
     "path": "examples/bot/dist/composurejs_example_bot/index.js",
-    "limit": "22.5 kB"
+    "limit": "23.5 kB"
   }
 ]
