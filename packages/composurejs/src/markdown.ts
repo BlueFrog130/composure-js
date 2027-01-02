@@ -42,3 +42,23 @@ export function escapeMarkdown(text: string): string {
   // that format only at the start of a line (`# `, `- `, `> `, `1. `) are escaped only there.
   return text.replace(/https?:\/\/[^\s\\*~|`<>[\]()]+|[\\*_~`|<[\]]|[-+#>](?<=^[ \t]*.)|[.)](?<=^[ \t]*\d+.)/gm, (found) => (found.length > 1 ? found : `\\${found}`));
 }
+
+/**
+ * Raw multi-line markdown: keeps newlines, removes the indentation common to all lines and
+ * blank first/last lines. `{md`..`}` inside `<Text>`, where JSX would collapse lines.
+ */
+export function md(strings: TemplateStringsArray, ...values: unknown[]): string {
+  // Dedent the literal parts only, so interpolated values cannot change the indentation.
+  const HOLE = "\u0000";
+  const raw = strings.join(HOLE);
+  const lines = raw
+    .replace(/^[ \t]*\r?\n/, "")
+    .replace(/\r?\n[ \t]*$/, "")
+    .split(/\r?\n/);
+  const indent = Math.min(...lines.filter((l) => l.trim() !== "").map((l) => l.match(/^[ \t]*/)![0].length));
+  let i = 0;
+  return lines
+    .map((l) => l.slice(Number.isFinite(indent) ? indent : 0))
+    .join("\n")
+    .replaceAll(HOLE, () => String(values[i++]));
+}

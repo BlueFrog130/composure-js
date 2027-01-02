@@ -1,7 +1,7 @@
 // The one validation walk (ADR 0004): flattens the tree, checks placement and Discord's Limits,
 // collects Uploads, and emits component JSON. Every error names the rule and the tags involved.
 import type { APIMessageTopLevelComponent, APIModalInteractionResponseCallbackData } from "discord-api-types/v10";
-import { type AllowedMentions, type Emoji, isUpload, type Upload } from "../components.ts";
+import { type AllowedMentions, type Emoji, isUpload, type Upload } from "../message-parts.ts";
 import { MessageFlags } from "../discord.ts";
 import { prefixOf, withRoute } from "../codec.ts";
 import { localRef, uncompiledHandler } from "../handlers.ts";

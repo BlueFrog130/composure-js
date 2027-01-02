@@ -1,4 +1,4 @@
-import type { AllowedMentions, Upload } from "./components.ts";
+import type { AllowedMentions, Upload } from "./message-parts.ts";
 import { type Interaction, type InteractionResponse, InteractionType, MessageFlags, ResponseType } from "./discord.ts";
 import { ResponseError } from "./errors.ts";
 import type { JSX } from "./jsx-runtime.ts";

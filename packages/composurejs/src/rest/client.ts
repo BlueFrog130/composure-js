@@ -1,7 +1,7 @@
 // REST over an injectable Transport (ADR 0006). A request waits its turn in its rate limit bucket
 // (rate-limits.ts), and a 429 is still waited out; a wait longer than `maxRateLimitWait` throws
 // instead. Requests that are safe to repeat (not POST) are retried on network errors, timeouts and 5xx.
-import type { AllowedMentions, Upload } from "../components.ts";
+import type { AllowedMentions, Upload } from "../message-parts.ts";
 import { DiscordApiError, RateLimitedError, RequestTimeoutError, TransportError } from "../errors.ts";
 import { defaultLogger, type Logger } from "../log.ts";
 import { DISCORD_API, fetchTransport, formData, type Transport } from "../transport.ts";

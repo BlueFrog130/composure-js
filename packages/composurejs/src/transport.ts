@@ -1,5 +1,5 @@
 // REST goes through an injectable Transport (ADR 0006): one request in, one response out.
-import type { Upload } from "./components.ts";
+import type { Upload } from "./message-parts.ts";
 
 export type Transport = (request: Request) => Promise<Response>;
 

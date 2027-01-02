@@ -36,7 +36,7 @@ export type { ChatInputInteraction, Entitlement, Interaction, InteractionRespons
 export { AppConfigError, CredentialsError, InvalidOptionsError, RenderError, ResponseError, UnknownCommandError, UserError } from "./errors.ts";
 export { createFactory } from "./factory.ts";
 export { createLogger, type LogEntry, type LogFields, type LogFormat, type Logger, type LoggerOptions, type LogLevel, serializeError, withFields } from "./log.ts";
-export { escapeMarkdown, mention, timestamp, type TimestampStyle } from "./markdown.ts";
+export { escapeMarkdown, md, mention, timestamp, type TimestampStyle } from "./markdown.ts";
 export { middleware, type Middleware, type Next } from "./middleware.ts";
 export {
   type Attachment,
@@ -65,6 +65,7 @@ export type { BindingsOf, DataOf, Env, Platform, Register, RegisteredEnv, Variab
 export { createTracker, type Tracker } from "./tracker.ts";
 export { verifySignature } from "./verify.ts";
 export * from "./components.ts";
+export * from "./message-parts.ts";
 export type { JSX } from "./jsx-runtime.ts";
 export {
   __handler,

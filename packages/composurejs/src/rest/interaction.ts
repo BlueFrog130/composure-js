@@ -1,6 +1,6 @@
 // REST authorized by an Interaction's token (ADR 0006): follow-ups and the original response.
 // Needs no bot token; valid for 15 minutes after the Interaction.
-import type { Upload } from "../components.ts";
+import type { Upload } from "../message-parts.ts";
 import { type InteractionResponse, MessageFlags } from "../discord.ts";
 import { DiscordApiError } from "../errors.ts";
 import { type RequestBody, type ResponseBody, RestClient, type RestOptions } from "./client.ts";

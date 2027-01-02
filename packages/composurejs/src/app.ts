@@ -1,6 +1,6 @@
 import type { APIMessageComponentInteraction, APIModalSubmitInteraction, RESTPostAPIApplicationCommandsJSONBody } from "discord-api-types/v10";
 import type { AnyCommand } from "./command.ts";
-import type { AllowedMentions } from "./components.ts";
+import type { AllowedMentions } from "./message-parts.ts";
 import type { Context } from "./context.ts";
 import { type Credentials, credentialsFromEnv } from "./credentials.ts";
 import { routeKey } from "./codec.ts";
