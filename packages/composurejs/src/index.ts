@@ -1,4 +1,4 @@
-export { App, type AppOptions, type ErrorRenderer, type Route, type ScopedDefinition } from "./app.ts";
+export { App, type AppOptions, type CustomIdHandler, type ErrorRenderer, type Route, type ScopedDefinition } from "./app.ts";
 export {
   type AnyCommand,
   type AutoDeferSetting,
@@ -31,10 +31,12 @@ export {
 } from "./command.ts";
 export { Context } from "./context.ts";
 export { type Credentials, credentialsFromEnv, APPLICATION_ID_VAR, PUBLIC_KEY_VAR, TOKEN_VAR } from "./credentials.ts";
+export { ChannelType } from "./discord.ts";
 export type { ChatInputInteraction, Entitlement, Interaction, InteractionResponse, Member, User } from "./discord.ts";
 export { AppConfigError, CredentialsError, InvalidOptionsError, RenderError, ResponseError, UnknownCommandError, UserError } from "./errors.ts";
 export { createFactory } from "./factory.ts";
 export { createLogger, type LogEntry, type LogFields, type LogFormat, type Logger, type LoggerOptions, type LogLevel, serializeError, withFields } from "./log.ts";
+export { escapeMarkdown, mention, timestamp, type TimestampStyle } from "./markdown.ts";
 export { middleware, type Middleware, type Next } from "./middleware.ts";
 export {
   type Attachment,
@@ -59,7 +61,7 @@ export { handleEvent, handleInteraction, type HandleOptions, MAX_BODY_BYTES } fr
 export { Ephemeral, type EphemeralOutput, type Output, Reply, Update, type UpdateOutput } from "./response.ts";
 export { LIMITS, render, type Rendered, type RenderedMessage, type RenderedModal } from "./jsx/render.ts";
 export { DISCORD_API, fetchTransport, type Transport } from "./transport.ts";
-export type { BindingsOf, DataOf, Env, Platform, VariablesOf } from "./types.ts";
+export type { BindingsOf, DataOf, Env, Platform, Register, RegisteredEnv, VariablesOf } from "./types.ts";
 export { createTracker, type Tracker } from "./tracker.ts";
 export { verifySignature } from "./verify.ts";
 export * from "./components.ts";

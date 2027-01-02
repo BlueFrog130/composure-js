@@ -5,7 +5,7 @@ import { handleInteraction, runWork } from "../pipeline.ts";
 import type { Json } from "../response.ts";
 import type { Transport } from "../transport.ts";
 import type { BindingsOf, DataOf, Env, MaybePromise, Platform } from "../types.ts";
-import { type Buildable, component, type ComponentBuilder, modalSubmit, inputName, type ModalSubmitBuilder, type SubmittedValue } from "./builders.ts";
+import { type Buildable, type Chosen, component, type ComponentBuilder, modalSubmit, inputName, type ModalSubmitBuilder, type SubmittedValue } from "./builders.ts";
 import { TestKey } from "./key.ts";
 import { asSource, type Exchange, messagesAfter, recordExchanges, shownBy } from "./messages.ts";
 import { MockTransport, type RecordedFile, type RecordedRequest } from "./transport.ts";
@@ -186,8 +186,11 @@ export class TestResponse {
     return component(button.custom_id).onMessage(this.#message());
   }
 
-  /** Choosing `values` in the select with this `custom_id` or placeholder. */
-  select(idOrPlaceholder: string, values: string[]): ComponentBuilder {
+  /**
+   * Choosing `values` in the select with this `custom_id` or placeholder: strings, or for a user,
+   * role, mentionable or channel select the entities (`{ id: "2", username: "bob" }`) or just their ids.
+   */
+  select(idOrPlaceholder: string, values: readonly Chosen[]): ComponentBuilder {
     const selects = this.allComponents.filter((c) => [3, 5, 6, 7, 8].includes(c.type as number));
     const select = selects.find((c) => c.custom_id === idOrPlaceholder) ?? selects.find((c) => c.placeholder === idOrPlaceholder);
     if (!select) throw new Error(`No select "${idOrPlaceholder}"; selects: ${selects.map((s) => String(s.custom_id)).join(", ") || "none"}`);

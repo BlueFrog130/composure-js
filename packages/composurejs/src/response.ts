@@ -1,9 +1,9 @@
-import type { Upload } from "./components.ts";
+import type { AllowedMentions, Upload } from "./components.ts";
 import { type Interaction, type InteractionResponse, InteractionType, MessageFlags, ResponseType } from "./discord.ts";
 import { ResponseError } from "./errors.ts";
 import type { JSX } from "./jsx-runtime.ts";
 import { isNode } from "./jsx/node.ts";
-import { LIMITS, render } from "./jsx/render.ts";
+import { allowedMentions, LIMITS, render } from "./jsx/render.ts";
 
 const EPHEMERAL = Symbol.for("composurejs.ephemeral");
 const UPDATE = Symbol.for("composurejs.update");
@@ -125,6 +125,24 @@ export function asEdit(body: Json, shown: Shown = {}): Json {
     flags |= MessageFlags.IsComponentsV2;
   }
   return flags ? { ...rest, flags } : rest;
+}
+
+/**
+ * `body` with who its text may ping, unless it says so itself (ADR 0042): `allowed`, by default users
+ * and never roles or everyone. Left out of the body, Discord would decide, and for an edit by the
+ * kind of message it is, whatever was allowed when it was sent. A reply's author is a user too.
+ */
+export function withMentions(body: Json, allowed: AllowedMentions = { parse: ["users"] }): Json {
+  const { content, components, message_reference: reply } = body;
+  if (body.allowed_mentions || !(content || components || reply)) return body;
+  return { ...body, allowed_mentions: allowedMentions({ ...(reply ? { repliedUser: allowed.parse?.includes("users") ?? false } : {}), ...allowed }) };
+}
+
+/** `response` with who its message may ping; anything but a message is left as it is. */
+export function respond(response: InteractionResponse, allowed: AllowedMentions | undefined): InteractionResponse {
+  const { type, data } = response as { type: number; data?: Json };
+  const sends = type === ResponseType.ChannelMessageWithSource || type === ResponseType.UpdateMessage;
+  return sends && data ? ({ ...response, data: withMentions(data, allowed) } as InteractionResponse) : response;
 }
 
 /** The message a click came from, or the one whose button opened the submitted modal. */

@@ -3,9 +3,9 @@
 // `/notify setup`. Nothing is stored per server: a server's subscriptions are its channel follower
 // webhooks whose source is that announcement channel. composure-rs's bot follows its own channel the
 // same way, so in a server with both, each bot sees and removes only its own followers.
-import { Button, type CommandContext, DiscordApiError, option, Permission, Row, Separator, Text, UserError } from "composurejs";
+import { Button, ChannelType, command, type CommandContext, DiscordApiError, group, mention, option, Permission, Row, Separator, Text, UserError } from "composurejs";
 import { type BotClient, createMessage, crosspostMessage, deleteWebhook, getGuildWebhooks, route } from "composurejs/rest";
-import { type BotEnv, command, type Config, type Data, group } from "./env.ts";
+import type { Config, Data } from "./env.ts";
 import { excerpt, loadReleases, position, refreshReleases, type Release, tidy } from "./releases.ts";
 import * as ui from "./ui.tsx";
 
@@ -16,7 +16,7 @@ const NOTES_LIMIT = 3500;
 /** Webhook type of a channel follower. */
 const CHANNEL_FOLLOWER = 2;
 /** Text and announcement channels: where followed posts can go. */
-const FOLLOWABLE = [0, 5];
+const FOLLOWABLE = [ChannelType.GuildText, ChannelType.GuildAnnouncement];
 const GUIDE = "https://bluefrog130.github.io/composure-js/";
 
 // Not wrapped in composurejs/rest yet: the route, typed from the spec by its operationId.
@@ -27,9 +27,7 @@ interface Follower {
   channel_id?: string | null;
 }
 
-const mention = (channel: string) => `<#${channel}>`;
-
-function guildOf(c: CommandContext<BotEnv>): string {
+function guildOf(c: CommandContext): string {
   if (!c.guildId) throw new UserError("Use this in a server.");
   return c.guildId;
 }
@@ -50,7 +48,7 @@ async function followers(bot: BotClient, guild: string, config: Config): Promise
   return (webhooks ?? []).filter((w) => w.type === CHANNEL_FOLLOWER && (w as { source_channel?: { id: string } | null }).source_channel?.id === config.announceChannel);
 }
 
-const mentions = (webhooks: Follower[]) => webhooks.flatMap((w) => (w.channel_id ? [mention(w.channel_id)] : [])).join(", ");
+const mentions = (webhooks: Follower[]) => webhooks.flatMap((w) => (w.channel_id ? [mention.channel(w.channel_id)] : [])).join(", ");
 
 const setup = command({
   name: "setup",
@@ -63,18 +61,18 @@ const setup = command({
     if ((await followers(c.bot, guild, config)).some((w) => w.channel_id === channel.id)) {
       return c.ephemeral(
         <ui.Secondary>
-          <Text>{mention(channel.id)} already gets composurejs release announcements.</Text>
+          <Text>{mention.channel(channel)} already gets composurejs release announcements.</Text>
         </ui.Secondary>,
       );
     }
     await c.bot
       .request(followChannel, { params: { channel_id: config.announceChannel }, body: { webhook_channel_id: channel.id }, reason: `/notify setup by ${c.user.username}` })
       .catch((error: unknown) => {
-        throw permissionError(error, `in ${mention(channel.id)}`);
+        throw permissionError(error, `in ${mention.channel(channel)}`);
       });
     return c.ephemeral(
       <ui.Success title="Announcements on">
-        <Text>New composurejs releases will be announced in {mention(channel.id)}.</Text>
+        <Text>New composurejs releases will be announced in {mention.channel(channel)}.</Text>
         <Text>-# `/notify preview` shows what they look like; `/notify remove` stops them.</Text>
       </ui.Success>,
     );
@@ -97,7 +95,7 @@ const remove = command({
     }
     for (const webhook of removed) {
       await deleteWebhook(c.bot, webhook.id, { reason: "/notify remove" }).catch((error: unknown) => {
-        throw permissionError(error, webhook.channel_id ? `in ${mention(webhook.channel_id)}` : "in this server");
+        throw permissionError(error, webhook.channel_id ? `in ${mention.channel(webhook.channel_id)}` : "in this server");
       });
     }
     return c.ephemeral(

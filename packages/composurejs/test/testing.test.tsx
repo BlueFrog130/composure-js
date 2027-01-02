@@ -351,5 +351,5 @@ test("runApp runs work with the test token and a MockTransport, whatever the App
   const run = await runApp(app, work);
   expect(run.result).toBe("done");
   expect(run.requests).toMatchObject([{ path: "/channels/5/messages", json: { content: "loaded" } }]);
-  expect((await runApp(app, work, { data: { greeting: "given" } })).requests[0]!.json).toEqual({ content: "given" });
+  expect((await runApp(app, work, { data: { greeting: "given" } })).requests[0]!.json).toMatchObject({ content: "given" });
 });

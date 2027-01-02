@@ -52,20 +52,23 @@ Errors thrown in middleware reach the [Error Renderer](./responses#errors) like 
 
 ## Variables
 
-Values for later middleware and handlers go on `c`, typed through the App's `Env`:
+Values for later middleware and handlers go on `c`, typed through [the bot's `Env`](./commands#typing-c-env-and-c-data):
 
 ```tsx twoslash
-import { createFactory } from "composurejs"
+import { App, command, middleware } from "composurejs"
 // ---cut---
-type BotEnv = { Variables: { locale: "en" | "fr" } }
-const { app, command, middleware } = createFactory<BotEnv>()
+declare module "composurejs" {
+  interface Register {
+    Env: { Variables: { locale: "en" | "fr" } }
+  }
+}
 
 const locale = middleware((c, next) => {
   c.set("locale", c.locale?.startsWith("fr") ? "fr" : "en")
   return next()
 })
 
-export const bot = app()
+export const app = new App()
   .use(locale)
   .command(command({ name: "hi", description: "Hi", handler: (c) => (c.var.locale === "fr" ? "Salut !" : "Hi!") }))
 ```

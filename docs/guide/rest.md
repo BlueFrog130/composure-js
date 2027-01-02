@@ -35,7 +35,7 @@ Message bodies take a View, which is rendered and checked like a response, files
 
 ## Replies and other message fields
 
-What a View or text doesn't write goes in a last argument, `fields`: a reply, `allowed_mentions`, flags, or a webhook's name and avatar.
+What a View or text doesn't write goes in a last argument, `fields`: a reply, `allowed_mentions`, flags, or a webhook's name and avatar. Messages [ping users only](./responses#who-a-message-pings) unless `allowed_mentions` says otherwise; a reply also pings the author it replies to.
 
 ```tsx twoslash
 import { Text } from "composurejs"
@@ -60,7 +60,7 @@ await executeWebhook(
 A ticket command, for example: a private channel that only the member and the moderators see, with a thread for the moderators. Permission sets take `Permission` flags.
 
 ```tsx twoslash
-import { command, Permission, Text } from "composurejs"
+import { command, mention, Permission, Text } from "composurejs"
 import { createGuildChannel, createMessage, createThread, editChannelPermissions } from "composurejs/rest"
 const MODERATORS = "234567890123456789"
 // ---cut---
@@ -80,7 +80,7 @@ export const ticket = command({
     await editChannelPermissions(c.bot, channel.id, MODERATORS, { type: 0, allow: see })
     await createThread(c.bot, channel.id, { name: "Moderators", type: 12 }) // 12: private
     await createMessage(c.bot, channel.id, <Text>What can we help with?</Text>)
-    return c.ephemeral(`Opened <#${channel.id}>`)
+    return c.ephemeral(`Opened ${mention.channel(channel)}`)
   },
 })
 ```

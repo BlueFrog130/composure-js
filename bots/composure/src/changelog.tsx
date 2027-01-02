@@ -4,8 +4,8 @@
 // What a page's buttons need (who opened it, the range, the neighbours) travels in their
 // `custom_id`s; the page itself is re-read from the stored releases on every click. Only the user
 // who opened a page turns it; anyone else clicking gets their own ephemeral copy.
-import { App, type AutocompleteContext, Button, type ComponentContext, Option, option, Row, Separator, StringSelect, Text, UserError } from "composurejs";
-import { type BotEnv, command, EVERYWHERE, messageCommand } from "./env.ts";
+import { App, type AutocompleteContext, Button, command, type ComponentContext, messageCommand, Option, option, Row, Separator, StringSelect, Text, UserError } from "composurejs";
+import { EVERYWHERE } from "./env.ts";
 import { excerpt, findVersion, loadReleases, position, type Release, tidy } from "./releases.ts";
 import * as ui from "./ui.tsx";
 
@@ -70,7 +70,7 @@ export const Changelog = ({ owner, from, to, newer, older, page }: ChangelogProp
 };
 
 /** Opens `version` for whoever clicked: in place for the page's owner, else as their own ephemeral copy. */
-async function turn(c: ComponentContext<BotEnv>, owner: string, from: string | undefined, to: string | undefined, version: string | undefined) {
+async function turn(c: ComponentContext, owner: string, from: string | undefined, to: string | undefined, version: string | undefined) {
   if (version === undefined) throw new UserError("No more releases that way.");
   const page = <Changelog {...build(await loadReleases(c.data), c.user.id, version, from, to)} />;
   return c.user.id === owner ? page : c.ephemeral(page);
@@ -115,7 +115,7 @@ export function build(releases: readonly Release[], owner: string, version?: str
 }
 
 /** Suggests released versions matching what was typed, newest first. */
-async function versions(c: AutocompleteContext<BotEnv>, input: string) {
+async function versions(c: AutocompleteContext, input: string) {
   const typed = input.trim().replace(/^v/, "");
   return (await loadReleases(c.data))
     .filter((r) => r.version.startsWith(typed))
@@ -172,4 +172,4 @@ export const explainRelease = messageCommand({
 });
 
 /** The changelog Commands, routed from the root App. */
-export const changelogs = new App<BotEnv>().command(changelog).command(compare).command(explainRelease);
+export const changelogs = new App().command(changelog).command(compare).command(explainRelease);

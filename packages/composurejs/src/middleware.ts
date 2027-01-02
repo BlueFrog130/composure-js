@@ -1,7 +1,7 @@
 import type { Context } from "./context.ts";
 import { ResponseError } from "./errors.ts";
 import type { Output } from "./response.ts";
-import type { Env, MaybePromise } from "./types.ts";
+import type { Env, MaybePromise, RegisteredEnv } from "./types.ts";
 
 /** Runs the rest of the chain (inner middleware, then the Route) and resolves to its Output. */
 export type Next = () => Promise<Output>;
@@ -10,10 +10,10 @@ export type Next = () => Promise<Output>;
  * Wraps dispatch, in onion order, for every Interaction kind except Ping. Return an Output to
  * short-circuit (or to replace the inner result); return nothing to pass on what `next()` gave.
  */
-export type Middleware<E extends Env = Env> = (c: Context<E>, next: Next) => MaybePromise<Output | void>;
+export type Middleware<E extends Env = RegisteredEnv> = (c: Context<E>, next: Next) => MaybePromise<Output | void>;
 
 /** Types a middleware for an App's Env without listing it. */
-export function middleware<E extends Env = Env>(fn: Middleware<E>): Middleware<E> {
+export function middleware<E extends Env = RegisteredEnv>(fn: Middleware<E>): Middleware<E> {
   return fn;
 }
 

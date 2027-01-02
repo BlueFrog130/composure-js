@@ -18,6 +18,7 @@ import {
   Section,
   Separator,
   Text,
+  timestamp,
   userCommand,
   UserError,
 } from "composurejs";
@@ -86,7 +87,7 @@ export const server = new App().use(guildOnly).command(
         options: { who: option.user("Member") },
         handler: (_c, { who }) => {
           if (!who.member?.joined_at) throw new UserError(`${who.displayName} is not in this server.`);
-          return `${who.displayName} joined <t:${Math.floor(Date.parse(who.member.joined_at) / 1000)}:R>`;
+          return `${who.displayName} joined ${timestamp(who.member.joined_at, "R")}`;
         },
       }),
     ],

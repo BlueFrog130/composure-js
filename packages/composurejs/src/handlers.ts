@@ -9,10 +9,10 @@ import type { Context } from "./context.ts";
 import { RenderError, UserError } from "./errors.ts";
 import { resolveUser } from "./options.ts";
 import type { Output } from "./response.ts";
-import type { Env, MaybePromise } from "./types.ts";
+import type { Env, MaybePromise, RegisteredEnv } from "./types.ts";
 
-export type ComponentContext<E extends Env = Env> = Context<E, APIMessageComponentInteraction>;
-export type ModalContext<E extends Env = Env> = Context<E, APIModalSubmitInteraction>;
+export type ComponentContext<E extends Env = RegisteredEnv> = Context<E, APIMessageComponentInteraction>;
+export type ModalContext<E extends Env = RegisteredEnv> = Context<E, APIModalSubmitInteraction>;
 
 /** The `custom_id` of a placed handler. */
 export type HandlerRef = string & {};
@@ -20,11 +20,14 @@ export type HandlerRef = string & {};
 type Bivariant<A extends unknown[], R> = { bivarianceHack(...args: A): R }["bivarianceHack"];
 
 /** `onClick`: answers a button click. Returning a View updates the clicked message. */
-export type ClickHandler = Bivariant<[c: ComponentContext<any>], MaybePromise<Output>>;
-/** `onSelect`: answers a select. Values are typed from `options={Choices}`; otherwise annotate them (`(c, values: Topping[]) => ..`). */
-export type SelectHandler<V extends string = string> = Bivariant<[c: ComponentContext<any>, values: V[]], MaybePromise<Output>>;
+export type ClickHandler = Bivariant<[c: ComponentContext<RegisteredEnv<any>>], MaybePromise<Output>>;
+/**
+ * `onSelect`: answers a select. A `<StringSelect>` passes strings, typed from `options={Choices}`;
+ * otherwise annotate them (`(c, values: Topping[]) => ..`). The others pass what was chosen, resolved.
+ */
+export type SelectHandler<V = string> = Bivariant<[c: ComponentContext<RegisteredEnv<any>>, values: V[]], MaybePromise<Output>>;
 /** `onSubmit`: answers a modal. Values are typed from `form={..}`; otherwise by input `name`, annotated (`(c, v: { reason: string }) => ..`). */
-export type SubmitHandler<V = ModalValues> = Bivariant<[c: ModalContext<any>, values: V], MaybePromise<Output>>;
+export type SubmitHandler<V = ModalValues> = Bivariant<[c: ModalContext<RegisteredEnv<any>>, values: V], MaybePromise<Output>>;
 
 /**
  * Submitted values by input `name`: a string for text inputs and radio groups (`undefined` when
@@ -128,6 +131,16 @@ export function uncompiledHandler(prop: string): RenderError {
   );
 }
 
+/**
+ * Whether a handler wrote `customId`, one this version may no longer have: a registered id, a
+ * generated one, or one marked with an Owning Route. A named() handler that is gone and was sent
+ * outside any Command left nothing to tell it by.
+ */
+export function isHandlerId(customId: string): boolean {
+  const [id] = prefixOf(customId);
+  return registry.has(id) || /^_[\w-]{7}$|^[\w-]{1,32}~[0-9a-z]{5}[01]?$/.test(id);
+}
+
 /** Runs the handler a `custom_id` addresses; FAIL when it is unknown or its values do not decode (the Fallback answers). */
 export async function dispatchHandler(c: Context<any, any>, customId: string): Promise<Output | Fail> {
   const [id, rest] = prefixOf(customId);
@@ -142,11 +155,13 @@ export async function dispatchHandler(c: Context<any, any>, customId: string): P
     setPath(captures, handler.captures[i]!, value);
   }
   const interaction = c.interaction as APIMessageComponentInteraction | APIModalSubmitInteraction;
-  const data = interaction.data as { values?: unknown; components?: unknown[]; resolved?: APIInteractionDataResolved };
-  let extra: unknown = Array.isArray(data.values) ? data.values : [];
+  const data = interaction.data as { component_type?: number; values?: unknown; components?: unknown[]; resolved?: APIInteractionDataResolved };
+  const values: unknown[] = Array.isArray(data.values) ? data.values : [];
+  // Types 5 to 8 choose entities; the others, and ones this version does not know, pass values as sent.
+  let extra: unknown = data.component_type! >= 5 && data.component_type! <= 8 ? resolveEntities(data.component_type, values, data.resolved) : values;
   if (interaction.type === 5) {
-    const values = modalValues(data.components, data.resolved);
-    extra = handler.form?.()?.[SUBMITTED]?.(values) ?? values;
+    const submitted = modalValues(data.components, data.resolved);
+    extra = handler.form?.()?.[SUBMITTED]?.(submitted) ?? submitted;
   }
   return (await handler.make(captures)(c, extra)) as Output;
 }
@@ -205,7 +220,7 @@ function decodeInput(id: string, input: Submitted, resolved: APIInteractionDataR
     case "d":
       return [name, parseNumber(valueOf(input, resolved), kind === "n", min, max, label ?? name)];
     case "r":
-      return [name, (input.values ?? []).map((value) => resolveEntity(input.type, String(value), resolved)).filter((v) => v !== undefined)];
+      return [name, resolveEntities(input.type, input.values ?? [], resolved)];
   }
   return [id, valueOf(input, resolved)];
 }
@@ -225,6 +240,11 @@ function parseNumber(raw: unknown, whole: boolean, min: string | undefined, max:
 export function checkRange(label: string, value: number, min: string | number = "", max: string | number = "", unit = ""): void {
   if (min !== "" && value < Number(min)) throw new UserError(`"${label}" must be at least ${min}${unit}.`);
   if (max !== "" && value > Number(max)) throw new UserError(`"${label}" must be at most ${max}${unit}.`);
+}
+
+/** The entities chosen in a select, leaving out any Discord sent no data for. */
+function resolveEntities(type: number | undefined, ids: readonly unknown[], resolved: APIInteractionDataResolved | undefined): unknown[] {
+  return ids.map((id) => resolveEntity(type, String(id), resolved)).filter(Boolean);
 }
 
 /** A selected id as the entity Discord resolved it, by select type (5 user, 6 role, 7 mentionable, 8 channel). */

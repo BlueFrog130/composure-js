@@ -1,8 +1,8 @@
 // `/feedback`: a modal whose submission is posted to the maintainers' channel, answered with a link
 // that opens the same report as a prefilled GitHub issue (no GitHub write access needed).
-import { Button, defineChoices, Label, Message, Modal, type ModalContext, RadioGroup, Row, Text, TextInput } from "composurejs";
+import { Button, command, defineChoices, Label, Message, Modal, type ModalContext, RadioGroup, Row, Text, TextInput } from "composurejs";
 import { createMessage } from "composurejs/rest";
-import { type BotEnv, command, EVERYWHERE, repoUrl } from "./env.ts";
+import { EVERYWHERE, repoUrl } from "./env.ts";
 import * as ui from "./ui.tsx";
 
 /** Discord's limit on a button's URL. */
@@ -35,7 +35,7 @@ export const FeedbackForm = () => (
   </Modal>
 );
 
-async function send(c: ModalContext<BotEnv>, { kind, title, details }: Submitted) {
+async function send(c: ModalContext, { kind, title, details }: Submitted) {
   const { config } = c.data;
   const heading = `[${KIND_NAMES[kind]}] ${title}`;
   const Tone = KIND_TONES[kind] ?? ui.Secondary;

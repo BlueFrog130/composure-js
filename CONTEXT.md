@@ -23,7 +23,7 @@ What the Entry hands core per request beyond the env: `waitUntil` for Background
 _Avoid_: Runtime, environment, execution context (outside Workers)
 
 **Env**:
-The platform's bindings, secrets and vars as the Entry receives them (`env` on Workers, `process.env` on Node); reachable as `c.env`.
+The platform's bindings, secrets and vars as the Entry receives them (`env` on Workers, `process.env` on Node); reachable as `c.env`. In types, `Env` also names the three together (`{ Bindings, Data, Variables }`) that a bot declares in `Register`.
 _Avoid_: State, config
 
 **Credentials**:
@@ -197,7 +197,7 @@ A Handler Id followed by its Captures: `id:field:field`, `:` separated with `\` 
 _Avoid_: Session, payload
 
 **Fallback**:
-What answers a component or modal submit whose Handler Id is unknown or whose Captures do not decode: "This message is outdated.", never a crash.
+What answers a component or modal submit whose Handler Id is unknown or whose Captures do not decode: "This message is outdated.", never a crash. A `custom_id` no handler wrote is offered to `app.onCustomId` first.
 
 **Upload**:
 A file sent with a message, created with `upload(name, data)` and placed as a `src`; render attaches it and refers to it as `attachment://<name>`.

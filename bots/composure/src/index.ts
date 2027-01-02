@@ -2,11 +2,11 @@
 // cron trigger (wrangler.jsonc's `triggers`) announcing new releases.
 import type { EventContext } from "composurejs";
 import { app } from "./app.tsx";
-import type { Bindings, BotEnv } from "./env.ts";
+import type { Bindings } from "./env.ts";
 import { announceNew } from "./notify.tsx";
 
 /** Announces new releases. */
-export async function announce(c: EventContext<BotEnv>): Promise<void> {
+export async function announce(c: EventContext): Promise<void> {
   const versions = await announceNew(c.bot, c.data);
   if (versions.length > 0) c.log.info({ msg: "announced", versions });
 }

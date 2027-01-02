@@ -3,6 +3,7 @@ export {
   autocomplete,
   type AutocompleteBuilder,
   type Buildable,
+  type Chosen,
   type ChatInputBuilder,
   chatInput,
   component,

@@ -5,7 +5,7 @@ import { type InteractionResponse, MessageFlags } from "../discord.ts";
 import { DiscordApiError } from "../errors.ts";
 import { type RequestBody, type ResponseBody, RestClient, type RestOptions } from "./client.ts";
 import { type MessageInput, toMessageBody } from "./message.ts";
-import { applied, asEdit, hasFlag, type Json, type Shown } from "../response.ts";
+import { applied, asEdit, hasFlag, type Json, respond, type Shown, withMentions } from "../response.ts";
 import * as ROUTES from "./routes.ts";
 import { multipart } from "../transport.ts";
 
@@ -67,8 +67,9 @@ export class InteractionClient {
    */
   async followup(message: MessageInput<RequestBody<"execute_webhook">>): Promise<Message> {
     const { json, files } = await toMessageBody(message, { ephemeral: true, route: this.route });
+    const body = withMentions(json, this.#rest.allowedMentions);
     // Safe to repeat although it is a POST: a 404 means Discord created nothing.
-    const sent = await this.#onceAnswered(() => this.#rest.request(ROUTES.executeWebhook, { params: this.#params, query: { wait: true }, body: json, files }));
+    const sent = await this.#onceAnswered(() => this.#rest.request(ROUTES.executeWebhook, { params: this.#params, query: { wait: true }, body, files }));
     if (sent?.id) this.note(json, sent.id);
     return sent;
   }
@@ -86,7 +87,8 @@ export class InteractionClient {
   }
 
   /** Answers the Interaction through the callback endpoint instead of the HTTP response. */
-  callback(response: InteractionResponse, files: readonly Upload[] = []): Promise<unknown> {
+  callback(answer: InteractionResponse, files: readonly Upload[] = []): Promise<unknown> {
+    const response = respond(answer, this.#rest.allowedMentions);
     const params = { interaction_id: this.interactionId, interaction_token: this.token };
     if (files.length === 0) return this.#rest.request(ROUTES.createInteractionResponse, { params, body: response as RequestBody<"create_interaction_response"> });
     return this.#rest.request(ROUTES.createInteractionResponse, { params, multipart: multipart(response as { data?: object }, files) });
@@ -96,7 +98,7 @@ export class InteractionClient {
   async #edit<T>(id: string, message: MessageInput<object>, send: (body: Json, files: readonly Upload[]) => Promise<T>): Promise<T> {
     const { json, files } = await toMessageBody(message, { ephemeral: hasFlag(this.#shown.get(id), MessageFlags.Ephemeral), route: this.route });
     const shown = this.#shown.get(id);
-    const body = asEdit(json, shown);
+    const body = withMentions(asEdit(json, shown), this.#rest.allowedMentions);
     const result = await send(body, files);
     this.note(applied(shown, body), id);
     return result;

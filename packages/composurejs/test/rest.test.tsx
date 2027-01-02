@@ -36,6 +36,7 @@ describe("BotClient", () => {
         { type: 13, file: { url: "attachment://r.csv" } },
       ],
       attachments: [{ id: 0, filename: "r.csv" }],
+      allowed_mentions: { parse: ["users"] },
     });
     expect(req!.files.map((f) => f.name)).toEqual(["r.csv"]);
     await expect(createMessage(bot(transport), "1", <Text>{"x".repeat(4001)}</Text>)).rejects.toThrow("at most 4000 characters");

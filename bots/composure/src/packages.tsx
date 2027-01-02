@@ -1,7 +1,7 @@
 // `/package [name]`: a composurejs package's npm stats, fetched as Background Work after a Deferred
 // Response and cached for 10 minutes. composure-rs's bot has `/crate` for its crates.
-import { Button, defineChoices, option, Row, Separator, Text } from "composurejs";
-import { command, type Data, EVERYWHERE } from "./env.ts";
+import { Button, command, defineChoices, option, Row, Separator, Text } from "composurejs";
+import { type Data, EVERYWHERE } from "./env.ts";
 import { getJson } from "./http.ts";
 import * as ui from "./ui.tsx";
 

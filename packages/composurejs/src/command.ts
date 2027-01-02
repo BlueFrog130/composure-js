@@ -23,12 +23,12 @@ import {
   type ResolvedUser,
 } from "./options.ts";
 import type { Output } from "./response.ts";
-import type { Env, MaybePromise } from "./types.ts";
+import type { Env, MaybePromise, RegisteredEnv } from "./types.ts";
 
-export type CommandContext<E extends Env = Env> = Context<E, ChatInputInteraction>;
-export type UserCommandContext<E extends Env = Env> = Context<E, APIUserApplicationCommandInteraction>;
-export type MessageCommandContext<E extends Env = Env> = Context<E, APIMessageApplicationCommandInteraction>;
-export type EntryPointContext<E extends Env = Env> = Context<E, APIPrimaryEntryPointCommandInteraction>;
+export type CommandContext<E extends Env = RegisteredEnv> = Context<E, ChatInputInteraction>;
+export type UserCommandContext<E extends Env = RegisteredEnv> = Context<E, APIUserApplicationCommandInteraction>;
+export type MessageCommandContext<E extends Env = RegisteredEnv> = Context<E, APIMessageApplicationCommandInteraction>;
+export type EntryPointContext<E extends Env = RegisteredEnv> = Context<E, APIPrimaryEntryPointCommandInteraction>;
 
 /** Where a Command can be used. */
 export type InteractionContext = "guild" | "botDm" | "privateChannel";
@@ -93,7 +93,7 @@ export interface CommandConfig<E extends Env, O extends Options> extends TopLeve
 }
 
 /** A chat input (slash) Command, top-level or a subcommand of a Group. */
-export interface Command<E extends Env = Env, O extends Options = Options> {
+export interface Command<E extends Env = RegisteredEnv, O extends Options = Options> {
   readonly autoDefer: AutoDeferSetting | undefined;
   readonly kind: "command";
   readonly type: typeof CommandType.ChatInput;
@@ -120,7 +120,7 @@ export interface GroupConfig<E extends Env> extends TopLevelConfig {
 }
 
 /** A Command that only contains subcommands (or nested Groups); not invokable itself. */
-export interface Group<E extends Env = Env> {
+export interface Group<E extends Env = RegisteredEnv> {
   readonly autoDefer: AutoDeferSetting | undefined;
   readonly kind: "group";
   readonly type: typeof CommandType.ChatInput;
@@ -144,7 +144,7 @@ export interface UserCommandConfig<E extends Env> extends TopLevelConfig {
 }
 
 /** A user context menu Command (right-click a user → Apps). */
-export interface UserCommand<E extends Env = Env> {
+export interface UserCommand<E extends Env = RegisteredEnv> {
   readonly autoDefer: AutoDeferSetting | undefined;
   readonly kind: "user";
   readonly type: typeof CommandType.User;
@@ -165,7 +165,7 @@ export interface MessageCommandConfig<E extends Env> extends TopLevelConfig {
 }
 
 /** A message context menu Command (right-click a message → Apps). */
-export interface MessageCommand<E extends Env = Env> {
+export interface MessageCommand<E extends Env = RegisteredEnv> {
   readonly autoDefer: AutoDeferSetting | undefined;
   readonly kind: "message";
   readonly type: typeof CommandType.Message;
@@ -193,7 +193,7 @@ export interface EntryPointConfig<E extends Env> extends Omit<TopLevelConfig, "s
 }
 
 /** The Command that opens the app's Activity from Discord's App Launcher. */
-export interface EntryPoint<E extends Env = Env> {
+export interface EntryPoint<E extends Env = RegisteredEnv> {
   readonly autoDefer: AutoDeferSetting | undefined;
   readonly kind: "entryPoint";
   readonly type: typeof CommandType.PrimaryEntryPoint;
@@ -204,10 +204,10 @@ export interface EntryPoint<E extends Env = Env> {
 }
 
 /** Anything listed with `app.command(..)`. */
-export type AnyCommand<E extends Env = Env> = Command<E, any> | Group<E> | UserCommand<E> | MessageCommand<E> | EntryPoint<E>;
+export type AnyCommand<E extends Env = RegisteredEnv> = Command<E, any> | Group<E> | UserCommand<E> | MessageCommand<E> | EntryPoint<E>;
 
 /** Defines a chat input Command; its handler's Option values are inferred from `options`. */
-export function command<O extends Options = {}, E extends Env = Env>(config: CommandConfig<E, O>): Command<E, O> {
+export function command<O extends Options = {}, E extends Env = RegisteredEnv>(config: CommandConfig<E, O>): Command<E, O> {
   const { name, description, options = {} as O, handler } = config;
   const path = `Command "/${name}"`;
   checkName("Command name", name);
@@ -238,7 +238,7 @@ export function command<O extends Options = {}, E extends Env = Env>(config: Com
 }
 
 /** Defines a Group: `/admin ban`, `/admin role add`. */
-export function group<E extends Env = Env>(config: GroupConfig<E>): Group<E> {
+export function group<E extends Env = RegisteredEnv>(config: GroupConfig<E>): Group<E> {
   const { name, description, subcommands } = config;
   const path = `Group "/${name}"`;
   checkName("Group name", name);
@@ -290,7 +290,7 @@ export function group<E extends Env = Env>(config: GroupConfig<E>): Group<E> {
 }
 
 /** Defines a user context menu Command; the handler gets the clicked user. */
-export function userCommand<E extends Env = Env>(config: UserCommandConfig<E>): UserCommand<E> {
+export function userCommand<E extends Env = RegisteredEnv>(config: UserCommandConfig<E>): UserCommand<E> {
   const { name, handler } = config;
   checkLength("User Command name", name, 1, 32);
   const path = `User Command "${name}"`;
@@ -308,7 +308,7 @@ export function userCommand<E extends Env = Env>(config: UserCommandConfig<E>): 
 }
 
 /** Defines a message context menu Command; the handler gets the clicked message. */
-export function messageCommand<E extends Env = Env>(config: MessageCommandConfig<E>): MessageCommand<E> {
+export function messageCommand<E extends Env = RegisteredEnv>(config: MessageCommandConfig<E>): MessageCommand<E> {
   const { name, handler } = config;
   checkLength("Message Command name", name, 1, 32);
   const path = `Message Command "${name}"`;
@@ -329,7 +329,7 @@ export function messageCommand<E extends Env = Env>(config: MessageCommandConfig
  * Defines the Entry Point: how users open the app's Activity from Discord's App Launcher
  * (ADR 0040). For apps with Activities enabled; an app has one, always global.
  */
-export function entryPoint<E extends Env = Env>(config: EntryPointConfig<E>): EntryPoint<E> {
+export function entryPoint<E extends Env = RegisteredEnv>(config: EntryPointConfig<E>): EntryPoint<E> {
   const { name, description, handler } = config;
   const path = `Entry Point "${name}"`;
   checkLength("Entry Point name", name, 1, 32);

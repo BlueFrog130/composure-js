@@ -13,17 +13,18 @@ import {
 } from "./command.ts";
 import type { Middleware } from "./middleware.ts";
 import type { Options } from "./options.ts";
-import type { Env } from "./types.ts";
+import type { Env, RegisteredEnv } from "./types.ts";
 
 /**
- * Definers bound to one Env, so `c.env`, `c.data` and `c.var` are typed in modules that do
- * not see the App (TypeScript cannot infer Options while `E` is given explicitly):
+ * Definers bound to one Env, for code that serves more than one bot (TypeScript cannot infer
+ * Options while `E` is given explicitly). A bot declares its Env once in `Register` instead, which
+ * also reaches `onClick`, `onSelect` and `onSubmit`:
  *
  * ```ts
  * export const { command, middleware } = createFactory<BotEnv>()
  * ```
  */
-export function createFactory<E extends Env>() {
+export function createFactory<E extends Env = RegisteredEnv>() {
   return {
     app: (options?: AppOptions<E>) => new App<E>(options),
     command: <O extends Options = {}>(config: CommandConfig<E, O>) => command<O, E>(config),

@@ -324,7 +324,10 @@ class MessageCommandBuilder extends ResolvingBuilder<APIMessageApplicationComman
   }
 }
 
-class ComponentBuilder extends InteractionBuilder<APIMessageComponentInteraction> {
+/** Something chosen in a select: a string select's value, or an entity (its id alone gets neutral defaults). */
+export type Chosen = string | WithId<User> | WithId<Role> | WithId<PartialChannel>;
+
+class ComponentBuilder extends ResolvingBuilder<APIMessageComponentInteraction> {
   protected readonly type = 3;
   #values: string[] | undefined;
   #componentType: number | undefined;
@@ -334,9 +337,17 @@ class ComponentBuilder extends InteractionBuilder<APIMessageComponentInteraction
     super();
   }
 
-  /** Selected values, making this a select (string select unless `componentType` says otherwise). */
-  values(values: string[], componentType = 3): this {
-    this.#values = values;
+  /**
+   * What was chosen, making this a select (string select unless `componentType` says otherwise).
+   * Entities are resolved as Discord sends them; in a mentionable select (7), one with a `name` is a role.
+   */
+  values(values: readonly Chosen[], componentType = 3): this {
+    this.#values = values.map((value) => {
+      if (typeof value === "string" && componentType < 5) return value;
+      const entity = typeof value === "string" ? { id: value } : value;
+      if (componentType === 8) return this.resolveChannel(entity as WithId<PartialChannel>);
+      return componentType === 6 || (componentType === 7 && "name" in entity) ? this.resolveRole(entity as WithId<Role>) : this.resolveUser(entity as WithId<User>);
+    });
     this.#componentType = componentType;
     return this;
   }
@@ -348,7 +359,10 @@ class ComponentBuilder extends InteractionBuilder<APIMessageComponentInteraction
   }
 
   protected data(): Data {
-    return this.#values ? { custom_id: this.customId, component_type: this.#componentType, values: this.#values } : { custom_id: this.customId, component_type: 2 };
+    const resolved = this.resolvedData();
+    return this.#values
+      ? { custom_id: this.customId, component_type: this.#componentType, values: this.#values, ...(resolved && { resolved }) }
+      : { custom_id: this.customId, component_type: 2 };
   }
 
   protected override extra(): Data {

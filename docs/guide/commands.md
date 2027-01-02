@@ -33,7 +33,7 @@ export const cookie = command({
 
 <DiscordMessage command="cookie">Grace gets 3 oat cookies</DiscordMessage>
 
-Option builders: `option.string`, `integer`, `number`, `boolean`, `user`, `channel` (with `types`), `role`, `mentionable` and `attachment`. Values arrive resolved:
+Option builders: `option.string`, `integer`, `number`, `boolean`, `user`, `channel` (with `types`, such as `[ChannelType.GuildText]`), `role`, `mentionable` and `attachment`. Values arrive resolved:
 
 - A `user` is the user, plus their server `member` data and a `displayName` (nickname, else display name, else username).
 - A `channel`, `role` or `attachment` is the object Discord resolved with the Interaction.
@@ -169,18 +169,30 @@ Apps nest with `.route(..)`, so a module can own its Commands and the root lists
 
 ## Typing `c.env` and `c.data`
 
-Commands written on their own get an untyped `c.env`. To type the platform bindings, Bot Data and middleware Variables, use the factory for your App's `Env`:
+Out of the box `c.env` and `c.data` are untyped. Declare your bot's `Env` (the platform bindings, Bot Data and middleware Variables) once, in any file of the bot, and every handler has it: Commands, buttons, selects, modals, autocomplete, middleware and the App's own options.
 
 ```tsx twoslash
-import { createFactory } from "composurejs"
+import { App, Button, command, Row } from "composurejs"
 // ---cut---
-type BotEnv = { Bindings: { GREETING: string }; Data: { emoji: string } }
-export const { command, app } = createFactory<BotEnv>()
+declare module "composurejs" {
+  interface Register {
+    Env: { Bindings: { GREETING: string }; Data: { emoji: string } }
+  }
+}
 
 export const hello = command({
   name: "hello",
   description: "Hello",
-  handler: (c) => `${c.env.GREETING} ${c.data.emoji}`,
-  //                          ^?
+  handler: (c) => (
+    <Row>
+      <Button onClick={(c) => c.reply(c.env.GREETING)}>{c.data.emoji}</Button>
+    </Row>
+  ),
 })
+
+export const app = new App({ data: () => ({ emoji: "👋" }) }).command(hello)
 ```
+
+On Workers, `wrangler types` writes the type of your bindings: `Env: { Bindings: Env }`. A function of your own takes `c: ComponentContext`, `CommandContext` or `ModalContext`, without a type argument.
+
+One program has one `Register`. Code that serves several bots can bind an `Env` of its own with `createFactory<BotEnv>()`, which returns `command`, `group`, `middleware`, `app` and the rest; handlers on buttons, selects and modals there need `(c: ComponentContext<BotEnv>) => ..`.

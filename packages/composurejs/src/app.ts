@@ -1,17 +1,19 @@
-import type { RESTPostAPIApplicationCommandsJSONBody } from "discord-api-types/v10";
+import type { APIMessageComponentInteraction, APIModalSubmitInteraction, RESTPostAPIApplicationCommandsJSONBody } from "discord-api-types/v10";
 import type { AnyCommand } from "./command.ts";
+import type { AllowedMentions } from "./components.ts";
 import type { Context } from "./context.ts";
 import { type Credentials, credentialsFromEnv } from "./credentials.ts";
 import { routeKey } from "./codec.ts";
 import { raceTimer, TIMED_OUT } from "./defer.ts";
 import { AppConfigError } from "./errors.ts";
 import type { EventContext, EventHandler } from "./events.ts";
+import { allowedMentions } from "./jsx/render.ts";
 import { createLogger, defaultLogger, type Logger, type LoggerOptions, serializeError } from "./log.ts";
 import type { Middleware } from "./middleware.ts";
 import { handleInteraction, type HandleOptions, runWork, serverError } from "./pipeline.ts";
 import type { Output } from "./response.ts";
 import { fetchTransport, type Transport } from "./transport.ts";
-import type { BindingsOf, DataOf, Env, MaybePromise, Platform } from "./types.ts";
+import type { BindingsOf, DataOf, Env, MaybePromise, Platform, RegisteredEnv } from "./types.ts";
 import { importPublicKey } from "./verify.ts";
 
 export interface AppOptions<E extends Env> {
@@ -37,6 +39,12 @@ export interface AppOptions<E extends Env> {
   loadTimeout?: number;
   /** Longest wait for one REST response, in ms. Default 10000. */
   requestTimeout?: number;
+  /**
+   * Who the bot's messages may ping: responses, follow-ups and what `c.bot` sends. Default
+   * `{ parse: ["users"] }`: never roles or everyone, whatever text a message repeats. A message
+   * overrides it: `<Message allowedMentions={..}>`, or `allowed_mentions` beside a REST message.
+   */
+  allowedMentions?: AllowedMentions;
   /** Path Webhook Events arrive at. Default `/events`. */
   eventsPath?: string;
   /**
@@ -53,13 +61,22 @@ export interface ScopedDefinition {
 }
 
 /** Renders what the user sees when a handler throws. At most one per App tree. */
-export type ErrorRenderer<E extends Env = Env> = (error: unknown, c: Context<E>) => MaybePromise<Output>;
+export type ErrorRenderer<E extends Env = RegisteredEnv> = (error: unknown, c: Context<E>) => MaybePromise<Output>;
+
+/**
+ * Answers a component or modal submit whose `custom_id` no handler wrote; `undefined` leaves it to
+ * the Fallback ("This message is outdated."). At most one per App tree.
+ */
+export type CustomIdHandler<E extends Env = RegisteredEnv> = (
+  c: Context<E, APIMessageComponentInteraction | APIModalSubmitInteraction>,
+  customId: string,
+) => MaybePromise<Output | undefined>;
 
 /** Anything an App lists. */
-export type Route<E extends Env = Env> = AnyCommand<E> | App<E>;
+export type Route<E extends Env = RegisteredEnv> = AnyCommand<E> | App<E>;
 
 /** A top-level Command with the middleware around it, outermost first. */
-export interface RouteEntry<E extends Env = Env> {
+export interface RouteEntry<E extends Env = RegisteredEnv> {
   command: AnyCommand<E>;
   chain: Middleware<E>[];
   /** Its Owning Route key, carried in the `custom_id` of handlers its answers render (ADR 0026). */
@@ -67,7 +84,7 @@ export interface RouteEntry<E extends Env = Env> {
 }
 
 /** The App tree flattened for dispatch. */
-export interface Built<E extends Env = Env> {
+export interface Built<E extends Env = RegisteredEnv> {
   /** Keyed by `${type}:${name}`. */
   commands: Map<string, RouteEntry<E>>;
   /** The same entries, keyed by Owning Route key. */
@@ -75,11 +92,13 @@ export interface Built<E extends Env = Env> {
   /** The root App's middleware: for Interactions no Command answers, and every component and modal submit. */
   middleware: Middleware<E>[];
   onError: ErrorRenderer<E> | undefined;
+  onCustomId: CustomIdHandler<E> | undefined;
   logger: Logger;
   maxSignatureAge: number;
   transport: Transport;
   maxRateLimitWait: number;
   requestTimeout: number;
+  allowedMentions: AllowedMentions | undefined;
   events: EventHandler<E> | undefined;
   eventsPath: string;
   /** Auto Defer's threshold in ms, or undefined when off. */
@@ -119,11 +138,12 @@ let generation = 0;
  * The explicit list of Routes a bot serves, built by chaining (ADR 0001). The single source
  * for dispatch and Sync; Apps nest with {@link App.route}.
  */
-export class App<E extends Env = Env> {
+export class App<E extends Env = RegisteredEnv> {
   readonly #options: AppOptions<E>;
   readonly #routes: Route<E>[] = [];
   readonly #middleware: Middleware<E>[] = [];
   #onError: ErrorRenderer<E> | undefined;
+  #onCustomId: CustomIdHandler<E> | undefined;
   #events: EventHandler<E> | undefined;
   #built: { at: number; built: Built<E> } | undefined;
   readonly #credentials = new Loaded<Credentials>();
@@ -159,6 +179,23 @@ export class App<E extends Env = Env> {
   onError(renderer: ErrorRenderer<E>): this {
     if (this.#onError) throw new AppConfigError("onError is already set on this App");
     this.#onError = renderer;
+    generation++;
+    return this;
+  }
+
+  /**
+   * Answers clicks, selections and modal submits whose `custom_id` no handler wrote: buttons sent by
+   * the bot before it used composurejs, and `customId` props. Return `undefined` for one it does not
+   * know. Ids of handlers, removed ones included, never get here, except a removed `named()` handler
+   * sent outside any Command. Runs inside the root App's middleware. At most one App in a tree may set it.
+   *
+   * ```ts
+   * app.onCustomId((c, id) => (id.startsWith("vote_") ? vote(c, id.slice(5)) : undefined))
+   * ```
+   */
+  onCustomId(handler: CustomIdHandler<E>): this {
+    if (this.#onCustomId) throw new AppConfigError("onCustomId is already set on this App");
+    this.#onCustomId = handler;
     generation++;
     return this;
   }
@@ -275,17 +312,20 @@ export class App<E extends Env = Env> {
       routes: new Map(),
       middleware: [...this.#middleware],
       onError: undefined,
+      onCustomId: undefined,
       logger,
       maxSignatureAge: this.#options.maxSignatureAge ?? 300,
       transport: this.#options.transport ?? fetchTransport,
       maxRateLimitWait: this.#options.maxRateLimitWait ?? 2000,
       requestTimeout: this.#options.requestTimeout ?? 10_000,
+      allowedMentions: checkMentions(this.#options.allowedMentions),
       events: undefined,
       eventsPath: this.#options.eventsPath ?? "/events",
       autoDeferAfter: this.#options.autoDefer === false ? undefined : (this.#options.autoDefer?.after ?? 2000),
     };
     const seen = new Map<string, string>();
     let onErrorAt: string | undefined;
+    let onCustomIdAt: string | undefined;
     let eventsAt: string | undefined;
     let entryPoint: { name: string; at: string } | undefined;
 
@@ -300,6 +340,11 @@ export class App<E extends Env = Env> {
         if (onErrorAt) throw new AppConfigError(`onError is set twice in one App tree: at ${onErrorAt} and at ${path}`);
         onErrorAt = path;
         built.onError = app.#onError;
+      }
+      if (app.#onCustomId) {
+        if (onCustomIdAt) throw new AppConfigError(`onCustomId is set twice in one App tree: at ${onCustomIdAt} and at ${path}`);
+        onCustomIdAt = path;
+        built.onCustomId = app.#onCustomId;
       }
       if (app.#events) {
         // A bot has one events URL (composure-rs ADR 0013).
@@ -330,6 +375,15 @@ export class App<E extends Env = Env> {
     this.#built = { at: generation, built };
     return built;
   }
+}
+
+function checkMentions(mentions: AllowedMentions | undefined): AllowedMentions | undefined {
+  try {
+    if (mentions) allowedMentions(mentions);
+  } catch (error) {
+    throw new AppConfigError(`new App({ allowedMentions }): ${(error as Error).message}`);
+  }
+  return mentions;
 }
 
 function describe(command: AnyCommand<any>): string {

@@ -1,7 +1,7 @@
 // `/about` (what composurejs is, and what this bot runs) and `/invite` (install links).
-import { Button, Permission, Row, Separator, Text } from "composurejs";
+import { Button, command, Permission, Row, Separator, Text } from "composurejs";
 import composurejs from "../../../packages/composurejs/package.json" with { type: "json" };
-import { command, EVERYWHERE, repoUrl } from "./env.ts";
+import { EVERYWHERE, repoUrl } from "./env.ts";
 import * as ui from "./ui.tsx";
 
 declare const __GIT_SHA__: string | undefined;

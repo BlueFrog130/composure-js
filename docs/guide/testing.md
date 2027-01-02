@@ -49,7 +49,7 @@ test("buttons update the message", async () => {
 A response gives you:
 
 - what came back: `res.text`, `res.type`, `res.isEphemeral`, `res.components`, `res.allComponents`, `res.component(customId)` and `res.files`
-- the next Interaction, from what it shows: `res.click("+1")`, `res.select(id, ["a"])` and `res.submit({ reason: "spam" })`
+- the next Interaction, from what it shows: `res.click("+1")`, `res.select(id, ["a"])` (for a user, role or channel select, ids or `{ id: "2", username: "bob" }`) and `res.submit({ reason: "spam" })`
 
 `submit()` sends every input of the modal, as Discord does: one you leave out has what the modal prefills, or is empty. A Form checks what it gets, so leaving out a required Field answers with the error a user would see. For users and roles with names, add `.users("who", [{ id: "2", username: "bob" }])` or `.roles(..)`.
 
