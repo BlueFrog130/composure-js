@@ -181,14 +181,16 @@ allowBuilds:
 
 /** How to type `c.env`, as a comment to uncomment. */
 const BINDINGS: Record<"worker" | "server", (pm: PackageManager) => string> = {
-  worker: (pm) => `// c.env holds the Worker's bindings and secrets. To type it, add a binding to wrangler.jsonc, run
-// \`${EXEC[pm]} wrangler types\` (and again when the bindings change), and define the Commands that
-// use it with a factory:
+  worker: (pm) => `// c.env holds the Worker's bindings and secrets. To type it in every handler, add a binding to
+// wrangler.jsonc, run \`${EXEC[pm]} wrangler types\` (and again when the bindings change), and declare it:
 //
-//   import { createFactory } from "composurejs"
-//   const bot = createFactory<{ Bindings: Env }>()
+//   declare module "composurejs" {
+//     interface Register {
+//       Env: { Bindings: Env }
+//     }
+//   }
 //
-//   export const hits = bot.command({
+//   export const hits = command({
 //     name: "hits",
 //     description: "Count this command's uses",
 //     handler: async (c) => {
@@ -197,18 +199,16 @@ const BINDINGS: Record<"worker" | "server", (pm: PackageManager) => string> = {
 //       return \`Used \${hits} times\`
 //     },
 //   })
-//
-// Then start the App with new App<{ Bindings: Env }>().
 `,
-  server: () => `// c.env is process.env. To type the variables the bot reads, define the Commands that use them with a
-// factory:
+  server: () => `// c.env is process.env. To type the variables the bot reads, in every handler, declare them:
 //
-//   import { createFactory } from "composurejs"
-//   const bot = createFactory<{ Bindings: { GREETING: string } }>()
+//   declare module "composurejs" {
+//     interface Register {
+//       Env: { Bindings: { GREETING: string } }
+//     }
+//   }
 //
-//   export const hello = bot.command({ name: "hello", description: "Say hello", handler: (c) => c.env.GREETING })
-//
-// Then start the App with new App<{ Bindings: { GREETING: string } }>().
+//   export const hello = command({ name: "hello", description: "Say hello", handler: (c) => c.env.GREETING })
 `,
 };
 

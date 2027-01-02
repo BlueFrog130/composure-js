@@ -1,0 +1,6 @@
+{
+  // A program of its own for the test that fills in Register, which would type every other test's `c`.
+  "extends": "../../tsconfig.json",
+  "include": ["."],
+  "exclude": []
+}

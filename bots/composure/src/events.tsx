@@ -2,7 +2,6 @@
 // to a server gets a DM on setting up announcements.
 import { Button, type EventContext, Message, Row, Text, type WebhookEvent } from "composurejs";
 import { createDM, createMessage } from "composurejs/rest";
-import type { BotEnv } from "./env.ts";
 import * as ui from "./ui.tsx";
 
 const GUIDE = "https://bluefrog130.github.io/composure-js/";
@@ -11,7 +10,7 @@ const GUILD_INSTALL = 0;
 const USER_INSTALL = 1;
 
 /** The Event Handler: `APPLICATION_AUTHORIZED` only. */
-export async function onEvent(c: EventContext<BotEnv>, event: WebhookEvent) {
+export async function onEvent(c: EventContext, event: WebhookEvent) {
   if (event.type !== "APPLICATION_AUTHORIZED") return;
   const { user, guild, integration_type } = event.data;
   const by = `<@${user.id}> (${user.username})`;

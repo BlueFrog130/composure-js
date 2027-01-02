@@ -3,6 +3,8 @@
 import { describe, expect, expectTypeOf, test } from "vitest";
 import {
   App,
+  type AutocompleteContext,
+  type AutocompleteHandler,
   Button,
   ChannelSelect,
   Checkbox,
@@ -11,6 +13,7 @@ import {
   command,
   Container,
   defineChoices,
+  type Env,
   Label,
   type LogEntry,
   type Logger,
@@ -19,6 +22,7 @@ import {
   named,
   type PartialChannel,
   RadioGroup,
+  type RegisteredEnv,
   type ResolvedUser,
   type Role,
   RoleSelect,
@@ -238,6 +242,15 @@ describe("Inline Handlers", () => {
     const profiles = new App().command(command({ name: "p", description: "P", handler: () => <Profile id="42" /> }));
     const res = await answer(profiles, chatInput("p"));
     expect((await answer(profiles, res.click("Ada: 7"))).allComponents.find((c) => c.type === 2)).toMatchObject({ label: "Ada: 8" });
+  });
+
+  test("without Register, c is untyped in handlers and takes any annotation", () => {
+    type BotEnv = { Bindings: { KV: number }; Data: { n: number } };
+    expectTypeOf<RegisteredEnv>().toEqualTypeOf<Env>();
+    expectTypeOf<(c: ComponentContext<BotEnv>) => string>().toExtend<ClickHandler>();
+    expectTypeOf<Parameters<ClickHandler>[0]["data"]>().toEqualTypeOf<ComponentContext<any>["data"]>();
+    expectTypeOf<Parameters<AutocompleteHandler>[0]>().toEqualTypeOf<AutocompleteContext<any>>();
+    expectTypeOf<App>().toEqualTypeOf<App<Env>>();
   });
 
   test("user, role, mentionable and channel selects pass what was chosen, resolved", async () => {

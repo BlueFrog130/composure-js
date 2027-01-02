@@ -1,7 +1,7 @@
 // `/docs <topic>`: the guide's chapters and headings, indexed from docs/guide at build time (Vite
 // inlines the markdown), and the main API items, suggested while typing.
-import { Button, option, Section, Text, UserError } from "composurejs";
-import { command, EVERYWHERE } from "./env.ts";
+import { Button, command, option, Section, Text, UserError } from "composurejs";
+import { EVERYWHERE } from "./env.ts";
 import * as ui from "./ui.tsx";
 
 const GUIDE = "https://bluefrog130.github.io/composure-js/guide/";
@@ -25,7 +25,8 @@ const API: Entry[] = [
   ["option", "composurejs/src/options.ts", "Option builders (string, integer, user, channel, ...) with .optional(), .choices() and .autocomplete()."],
   ["defineChoices()", "composurejs/src/options.ts", "A fixed set of values, shared by Options, selects and radio groups."],
   ["App", "composurejs/src/app.ts", "The explicit list of Commands and nested Apps a bot serves; app.fetch answers Discord."],
-  ["createFactory()", "composurejs/src/factory.ts", "Definers bound to one Env, so c.env, c.data and c.var are typed in every module."],
+  ["Register", "composurejs/src/types.ts", "Declares the bot's Env once, so c.env, c.data and c.var are typed in every handler."],
+  ["createFactory()", "composurejs/src/factory.ts", "Definers bound to one Env, for code that serves several bots."],
   ["middleware()", "composurejs/src/middleware.ts", "Wraps every Command an App lists, and the clicks their answers render."],
   ["named()", "composurejs/src/handlers.ts", "A fixed Handler Id, for buttons that must keep working across deploys."],
   ["Context (c)", "composurejs/src/context.ts", "What every handler gets: the Interaction, env, Bot Data, c.bot, c.client, c.defer and c.ephemeral."],

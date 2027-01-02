@@ -23,7 +23,7 @@ What the Entry hands core per request beyond the env: `waitUntil` for Background
 _Avoid_: Runtime, environment, execution context (outside Workers)
 
 **Env**:
-The platform's bindings, secrets and vars as the Entry receives them (`env` on Workers, `process.env` on Node); reachable as `c.env`.
+The platform's bindings, secrets and vars as the Entry receives them (`env` on Workers, `process.env` on Node); reachable as `c.env`. In types, `Env` also names the three together (`{ Bindings, Data, Variables }`) that a bot declares in `Register`.
 _Avoid_: State, config
 
 **Credentials**:

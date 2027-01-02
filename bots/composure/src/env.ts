@@ -1,7 +1,7 @@
 // The bot's Env: wrangler.jsonc's vars and secrets, the KV binding, and the Bot Data built from them
 // once per isolate. Handlers reach the outside world only through Bot Data (`c.data.store`,
 // `c.data.http`), so tests swap both for stand-ins.
-import { createFactory, fetchTransport, type Transport } from "composurejs";
+import { fetchTransport, type Transport } from "composurejs";
 
 /** A key-value store of strings: Workers KV's `KV` binding, a map in tests. */
 export interface Store {
@@ -43,7 +43,12 @@ export interface Data {
   http: Transport;
 }
 
-export type BotEnv = { Bindings: Bindings; Data: Data };
+// Types `c.env` and `c.data` in every handler, Inline Handlers included.
+declare module "composurejs" {
+  interface Register {
+    Env: { Bindings: Bindings; Data: Data };
+  }
+}
 
 /** The repository when `GITHUB_REPO` is unset. */
 export const DEFAULT_REPO = "BlueFrog130/composure-js";
@@ -72,8 +77,6 @@ export function loadData(env: Bindings): Data {
 }
 
 export const repoUrl = (config: Config) => `https://github.com/${config.repo}`;
-
-export const { app: createApp, command, group, messageCommand } = createFactory<BotEnv>();
 
 /** Every Command but `/notify` works in servers, DMs and group DMs, installed to a server or to a user. */
 export const EVERYWHERE = {

@@ -60,7 +60,7 @@ export const announce = command({
 
 ### Who a message pings
 
-Messages ping users only: a `<@id>` in the text does, a role or `@everyone` shows but pings nobody. That holds for everything the bot sends, `c.client` and `c.bot` included, so text a user typed can't ping a whole server. To ping a role, name it on the message with `allowedMentions={{ parse: ["users"], roles: [roleId] }}`. To change the default for the whole bot, set it on the App:
+Messages ping users only: a `<@id>` in the text does, a role or `@everyone` shows but pings nobody. That holds for everything the bot sends, `c.client` and `c.bot` included, so text a user typed can't ping a whole server. To ping a role, name it in the message's `allowedMentions`: `{ parse: ["users"], roles: [roleId] }`. To change the default for the whole bot, set it on the App:
 
 ```tsx twoslash
 import { App } from "composurejs"
