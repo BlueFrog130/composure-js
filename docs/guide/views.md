@@ -185,6 +185,20 @@ export const Picker = () => (
 
 With `<Option>` children instead, annotate them: `(c, values: Topping[]) => ..`.
 
+`<UserSelect>`, `<RoleSelect>`, `<MentionableSelect>` and `<ChannelSelect>` pass what was chosen as the users, roles and channels themselves, as Options do:
+
+```tsx twoslash
+import { Row, UserSelect } from "composurejs"
+// ---cut---
+export const Invite = () => (
+  <Row>
+    <UserSelect maxValues={5} placeholder="Who's coming?" onSelect={(c, users) => c.reply(`Invited ${users.map((u) => u.displayName).join(", ")}`)} />
+  </Row>
+)
+```
+
+A user's `member` is `undefined` outside servers. Anything Discord sends no data for is left out of the list; `c.interaction.data.values` has every id.
+
 A button can open a modal by returning it. Markup the modal's `onSubmit` returns updates the message the button was on:
 
 ```tsx twoslash

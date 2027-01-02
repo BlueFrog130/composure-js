@@ -19,6 +19,7 @@ import {
   upload,
   userCommand,
   UserError,
+  UserSelect,
 } from "composurejs";
 import { TestKey } from "composurejs/testing";
 
@@ -45,6 +46,11 @@ export const Counter = ({ n }: { n: number }) => (
 export const Poll = ({ poll }: { poll: string }) => (
   <Row>
     <Button onClick={named("vote", () => `vote up on ${poll}`)}>Up</Button>
+  </Row>
+);
+export const Invite = () => (
+  <Row>
+    <UserSelect onSelect={named("invite", (_c, users) => `invite ${users.map((u) => u.displayName).join(", ")}`)} />
   </Row>
 );
 export const Feedback = () => (
@@ -399,6 +405,19 @@ export const cases: Case[] = [
     }),
     status: 200,
     response: message("vote up on 123"),
+  },
+  {
+    name: "user select, resolved",
+    body: json({
+      ...base,
+      ...inGuild,
+      id: "900000000000000018",
+      type: 3,
+      data: { custom_id: "invite", component_type: 5, values: [BOB.id], resolved: { users: { [BOB.id]: BOB }, members: { [BOB.id]: BOB_MEMBER } } },
+      message: { id: "500000000000000001", channel_id: CHANNEL, type: 0, content: "", components: [], flags: 0 },
+    }),
+    status: 200,
+    response: message("invite Bobby"),
   },
   {
     name: "markup from a click updates the message",

@@ -49,7 +49,7 @@ test("buttons update the message", async () => {
 A response gives you:
 
 - what came back: `res.text`, `res.type`, `res.isEphemeral`, `res.components`, `res.allComponents`, `res.component(customId)` and `res.files`
-- the next Interaction, from what it shows: `res.click("+1")`, `res.select(id, ["a"])` and `res.submit({ reason: "spam" })`
+- the next Interaction, from what it shows: `res.click("+1")`, `res.select(id, ["a"])` (for a user, role or channel select, ids or `{ id: "2", username: "bob" }`) and `res.submit({ reason: "spam" })`
 
 Background Work (deferred edits, follow-ups) is held until `await res.settle()`, which runs it and returns every REST request made:
 

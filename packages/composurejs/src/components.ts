@@ -4,7 +4,7 @@ import type { JSX } from "./jsx-runtime.ts";
 import { type Child, createNode } from "./jsx/node.ts";
 import type { ClickHandler, HandlerRef, SelectHandler, SubmitHandler } from "./handlers.ts";
 import type { Form } from "./forms.ts";
-import type { Choices } from "./options.ts";
+import type { Choices, PartialChannel, ResolvedUser, Role } from "./options.ts";
 
 const UPLOAD = Symbol.for("composurejs.upload");
 
@@ -216,12 +216,12 @@ export function Button(props: ButtonProps): JSX.Element {
   return createNode("Button", { ...props });
 }
 
-interface SelectBase<V extends string = string> extends Base {
+interface SelectBase<V> extends Base {
   /** Routes the selection to whatever handles this `custom_id`; max 100 characters. */
   customId?: string;
-  /** Answers the selection in a message: `onSelect={(c, values) => ..}`. Instead of `customId`. */
+  /** Answers the selection in a message: `onSelect={(c, chosen) => ..}`. Instead of `customId`. */
   onSelect?: SelectHandler<V> | HandlerRef;
-  /** In a modal: the key of this select's values in `onSubmit`. */
+  /** In a modal: the key of this select's values in `onSubmit`, there as ids (a Form's Fields resolve them). */
   name?: string;
   /** Shown while nothing is selected; max 150 characters. */
   placeholder?: string;
@@ -266,37 +266,38 @@ export function Option(props: OptionProps): JSX.Element {
   return createNode("Option", { ...props });
 }
 
-export interface EntitySelectProps extends SelectBase {
+/** `V`: what `onSelect` gets a list of. An entity Discord sent no data for is left out; every id is in `c.interaction.data.values`. */
+export interface EntitySelectProps<V = ResolvedUser | Role | PartialChannel> extends SelectBase<V> {
   /** Ids preselected: as many as `minValues` and `maxValues` allow. */
   defaultValues?: string[];
 }
 
-/** A select of the server's users. */
-export function UserSelect(props: EntitySelectProps): JSX.Element {
+/** A select of the server's users: `onSelect={(c, users) => ..}` gets them resolved, as a user Option is. */
+export function UserSelect(props: EntitySelectProps<ResolvedUser>): JSX.Element {
   return createNode("UserSelect", { ...props });
 }
 
-/** A select of the server's roles. */
-export function RoleSelect(props: EntitySelectProps): JSX.Element {
+/** A select of the server's roles, passed to `onSelect` resolved. */
+export function RoleSelect(props: EntitySelectProps<Role>): JSX.Element {
   return createNode("RoleSelect", { ...props });
 }
 
-export interface MentionableSelectProps extends SelectBase {
+export interface MentionableSelectProps extends SelectBase<ResolvedUser | Role> {
   /** Preselected users and roles: as many as `minValues` and `maxValues` allow. */
   defaultValues?: { id: string; type: "user" | "role" }[];
 }
 
-/** A select of users and roles. */
+/** A select of users and roles, passed to `onSelect` resolved; only a user has a `username`. */
 export function MentionableSelect(props: MentionableSelectProps): JSX.Element {
   return createNode("MentionableSelect", { ...props });
 }
 
-export interface ChannelSelectProps extends EntitySelectProps {
+export interface ChannelSelectProps extends EntitySelectProps<PartialChannel> {
   /** The kinds of channel offered (`ChannelType` numbers). */
   channelTypes?: number[];
 }
 
-/** A select of the server's channels. */
+/** A select of the server's channels, passed to `onSelect` resolved: their id, name, type and the user's permissions. */
 export function ChannelSelect(props: ChannelSelectProps): JSX.Element {
   return createNode("ChannelSelect", { ...props });
 }

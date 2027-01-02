@@ -4,6 +4,7 @@ import { describe, expect, expectTypeOf, test } from "vitest";
 import {
   App,
   Button,
+  ChannelSelect,
   Checkbox,
   type ClickHandler,
   type ComponentContext,
@@ -13,13 +14,19 @@ import {
   Label,
   type LogEntry,
   type Logger,
+  MentionableSelect,
   Modal,
   named,
+  type PartialChannel,
   RadioGroup,
+  type ResolvedUser,
+  type Role,
+  RoleSelect,
   Row,
   StringSelect,
   Text,
   TextInput,
+  UserSelect,
 } from "composurejs";
 import { jsx } from "composurejs/jsx-runtime";
 import { answer, chatInput, component as click } from "composurejs/testing";
@@ -231,6 +238,68 @@ describe("Inline Handlers", () => {
     const profiles = new App().command(command({ name: "p", description: "P", handler: () => <Profile id="42" /> }));
     const res = await answer(profiles, chatInput("p"));
     expect((await answer(profiles, res.click("Ada: 7"))).allComponents.find((c) => c.type === 2)).toMatchObject({ label: "Ada: 8" });
+  });
+
+  test("user, role, mentionable and channel selects pass what was chosen, resolved", async () => {
+    const Pickers = () => (
+      <>
+        <Row>
+          <UserSelect
+            placeholder="user"
+            onSelect={(c, users) => {
+              expectTypeOf(users).toEqualTypeOf<ResolvedUser[]>();
+              return c.reply(users.map((u) => `${u.displayName} ${u.member ? "in" : "out"}`).join(",") || "nobody");
+            }}
+          />
+        </Row>
+        <Row>
+          <RoleSelect
+            placeholder="role"
+            onSelect={(c, roles) => {
+              expectTypeOf(roles).toEqualTypeOf<Role[]>();
+              return c.reply(roles.map((r) => r.name).join(","));
+            }}
+          />
+        </Row>
+        <Row>
+          <MentionableSelect
+            placeholder="both"
+            onSelect={(c, chosen) => {
+              expectTypeOf(chosen).toEqualTypeOf<(ResolvedUser | Role)[]>();
+              return c.reply(chosen.map((e) => ("username" in e ? `@${e.username}` : `&${e.name}`)).join(","));
+            }}
+          />
+        </Row>
+        <Row>
+          <ChannelSelect
+            placeholder="channel"
+            onSelect={(c, channels) => {
+              expectTypeOf(channels).toEqualTypeOf<PartialChannel[]>();
+              return c.reply(channels.map((ch) => `#${ch.name}`).join(","));
+            }}
+          />
+        </Row>
+      </>
+    );
+    const app = new App().command(command({ name: "pick", description: "Pick", handler: () => <Pickers /> }));
+    const res = await answer(app, chatInput("pick"));
+    const pick = async (...[select, values]: Parameters<typeof res.select>) => (await answer(app, res.select(select, values))).text;
+    expect(await pick("user", [{ id: "2", username: "bob", global_name: "Bob" }, "3"])).toBe("Bob in,user3 in");
+    expect(await pick("role", [{ id: "4", name: "mods" }])).toBe("mods");
+    expect(await pick("both", ["2", { id: "4", name: "mods" }])).toBe("@user2,&mods");
+    expect(await pick("channel", [{ id: "5", name: "rules" }])).toBe("#rules");
+
+    // What Discord sent no data for is left out, and no data at all is no error.
+    const id = res.allComponents.find((c) => c.placeholder === "user")!.custom_id as string;
+    const chosen = { ...click(id).build(), data: { custom_id: id, component_type: 5, values: ["2", "3"] } };
+    for (const [resolved, text] of [
+      [undefined, "nobody"],
+      [null, "nobody"],
+      [{ users: {} }, "nobody"],
+      [{ users: { "3": { id: "3", username: "cy" } }, members: {} }, "cy out"],
+    ]) {
+      expect((await answer(app, { ...chosen, data: { ...chosen.data, resolved } } as never)).text).toBe(text);
+    }
   });
 
   test("selects pass their values, typed by annotation", async () => {
