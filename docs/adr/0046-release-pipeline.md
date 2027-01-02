@@ -8,6 +8,8 @@ Publishing uses the Changesets action's separate steps instead of the combined a
 
 `scripts/check-templates.mjs` linked the workspace's packages into each template and wrote a `pnpm-workspace.yaml` of its own with `allowBuilds`. That hid an install that failed for every new Workers bot on pnpm 11 and later, and could not see a file missing from a tarball. It now packs the five packages, serves them from a local registry that redirects everything else to npm, creates each bot with the packed starter, and edits nothing. It takes the package manager as an option, and CI runs it with pnpm (this repository's version and 10), npm and Bun, and on Node 22.12, the oldest the packages accept (without the Workers template: wrangler needs 22.19). The starter writes `pnpm-workspace.yaml` only for Workers, the one template with dependencies that have install scripts (`esbuild`, `workerd`).
 
+`pnpm-workspace.yaml` overrides `ws` and the Vite that VitePress 1 brings, because the packages that pin the vulnerable versions have no release without them. Remove each once they do. Only this repository's tooling is affected: overrides do not reach what is published.
+
 Rejected:
 - A `workflow_run` trigger for the deploy: it fires for every completed Release, cannot tell whether one published, and runs beside the push's own deploy.
 - `file:` or `link:` versions, or `overrides`, in the generated `package.json`: the bot checked is then not the bot a user gets, and a package's dependency on a sibling version that is not published yet does not resolve.

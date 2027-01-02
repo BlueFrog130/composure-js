@@ -154,7 +154,7 @@ pnpm size        # bundle budgets
 pnpm -C docs dev # the guide
 ```
 
-Developing needs Node 22.18+ and pnpm. See [CONTRIBUTING.md](CONTRIBUTING.md) for checks and releases.
+Developing needs Node 22.19+ and pnpm. See [CONTRIBUTING.md](CONTRIBUTING.md) for checks and releases.
 
 ## License
 

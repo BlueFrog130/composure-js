@@ -119,7 +119,7 @@ describe("vite build", { timeout: 60_000 }, () => {
     let mf: Miniflare;
     beforeAll(async () => {
       viteBuild();
-      // Miniflare 5 (the version wrangler 4.151 ships) takes v4-style options through this converter.
+      // Miniflare 5 (the version wrangler ships) takes v4-style options through this converter.
       mf = new Miniflare(
         convertV4MiniflareOptions({
           modules: true,
