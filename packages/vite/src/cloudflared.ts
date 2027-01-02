@@ -1,7 +1,6 @@
-// Finding the cloudflared binary for the Dev Loop's Tunnels (ADR 0031), and starting it.
-import { type ChildProcess, spawn } from "node:child_process";
+// Finding the cloudflared binary for the Dev Loop's Tunnels (ADR 0031).
 import { createHash, randomUUID } from "node:crypto";
-import { accessSync, constants, existsSync, mkdirSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { accessSync, constants, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { delimiter, dirname, join } from "node:path";
 import { gunzipSync } from "node:zlib";
 import { CLOUDFLARED_RELEASE, type CloudflaredRelease } from "./cloudflared-release.ts";
@@ -24,15 +23,6 @@ export interface CloudflaredOptions {
 
 export { CLOUDFLARED_RELEASE, type CloudflaredRelease };
 
-/** Starts cloudflared with these arguments and extra environment (tests swap in a stand-in). */
-export type SpawnCloudflared = (args: string[], env: Record<string, string>) => ChildProcess;
-
-/** Starts `binary` (from {@link resolveCloudflared}), its output piped. */
-export const spawnCloudflared =
-  (binary: string): SpawnCloudflared =>
-  (args, env) =>
-    spawn(binary, args, { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, ...env } });
-
 /** The cloudflared to run: `CLOUDFLARED_PATH`, else `cloudflared` on `PATH`, else the pinned release (cached, or downloaded and verified). */
 export async function resolveCloudflared(options: CloudflaredOptions): Promise<string> {
   const env = options.env ?? process.env;
@@ -45,14 +35,18 @@ export async function resolveCloudflared(options: CloudflaredOptions): Promise<s
   const asset = release.assets[target];
   if (!asset) throw new Error(`cloudflared is not installed and no release is pinned for ${target}: install it, or set CLOUDFLARED_PATH`);
   const file = join(options.root, "node_modules", ".cache", "composurejs", `cloudflared-${release.version}`, asset.file.endsWith(".exe") ? "cloudflared.exe" : "cloudflared");
-  if (existsSync(file)) return file;
+  if (existsSync(file)) {
+    // The cache outlives the download's check: a copy since changed or damaged is not run.
+    if (sha256(readFileSync(file)) === (asset.binarySha256 ?? asset.sha256)) return file;
+    options.log(`${file} does not match its pinned SHA-256: replacing it`);
+  }
   options.log(NOTICE);
   const url = `https://github.com/cloudflare/cloudflared/releases/download/${release.version}/${asset.file}`;
   options.log(`downloading cloudflared ${release.version} (${asset.file})`);
   const response = await (options.fetch ?? fetch)(url);
   if (!response.ok) throw new Error(`downloading cloudflared from ${url} failed: ${response.status}`);
   const bytes = new Uint8Array(await response.arrayBuffer());
-  const actual = createHash("sha256").update(bytes).digest("hex");
+  const actual = sha256(bytes);
   if (actual !== asset.sha256) throw new Error(`${asset.file} does not match its pinned SHA-256 (${asset.sha256}, got ${actual}): not kept`);
   const binary = asset.file.endsWith(".tgz") ? fromTarball(bytes, asset.file) : bytes;
   // Written beside it, then renamed: a half-written binary is never found in the cache.
@@ -63,6 +57,8 @@ export async function resolveCloudflared(options: CloudflaredOptions): Promise<s
   return file;
 }
 
+const sha256 = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
+
 /** Cloudflare's terms, which a download accepts. */
 const NOTICE = `cloudflared is not installed: downloading it from GitHub accepts Cloudflare's License, Terms and Privacy Policy.
   License:        https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/license/
@@ -70,7 +66,7 @@ const NOTICE = `cloudflared is not installed: downloading it from GitHub accepts
   Privacy Policy: https://www.cloudflare.com/privacypolicy/`;
 
 /** The `cloudflared` file in a gzipped tar (macOS's asset), read without a `tar` dependency. */
-function fromTarball(tgz: Uint8Array, name: string): Uint8Array {
+export function fromTarball(tgz: Uint8Array, name: string): Uint8Array {
   const tar = gunzipSync(tgz);
   const text = (start: number, length: number) => tar.toString("latin1", start, start + length).replace(/\0.*$/s, "");
   for (let offset = 0; offset + 512 <= tar.length;) {

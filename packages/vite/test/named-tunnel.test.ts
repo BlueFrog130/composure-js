@@ -2,7 +2,7 @@
 // leaves the machine.
 import { spawn } from "node:child_process";
 import { describe, expect, test } from "vitest";
-import type { SpawnCloudflared } from "../src/cloudflared.ts";
+import type { SpawnCloudflared } from "../src/cloudflared-process.ts";
 import { routeProblem } from "../src/named-tunnel.ts";
 import { type NamedTunnelOption, type OpenTunnelOptions, tunnelFor } from "../src/tunnel.ts";
 

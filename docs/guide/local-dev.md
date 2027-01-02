@@ -101,7 +101,9 @@ A tunnel that forwards bare TCP connections, such as `ngrok tcp` or `ssh -R` wit
 
 ### cloudflared
 
-The quick and named tunnels run [cloudflared](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/). The plugin uses `CLOUDFLARED_PATH` when set, else `cloudflared` on your `PATH`. With neither, it downloads the cloudflared release pinned in `@composurejs/vite` for your platform into `node_modules/.cache/composurejs/`, once, after printing Cloudflare's notice, and keeps it only if its SHA-256 matches the one pinned in the package.
+The quick and named tunnels run [cloudflared](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/). The plugin uses `CLOUDFLARED_PATH` when set, else `cloudflared` on your `PATH`. With neither, it downloads the cloudflared release pinned in `@composurejs/vite` for your platform into `node_modules/.cache/composurejs/`, once, after printing Cloudflare's notice, and keeps it only if its SHA-256 matches the one pinned in the package. A downloaded copy is checked again each time it is used.
+
+cloudflared doesn't get your whole environment, only what it needs to run: paths, proxy and certificate variables, and its own `TUNNEL_*` settings, such as `TUNNEL_TRANSPORT_PROTOCOL=http2` for a network that blocks QUIC.
 
 ### Quick tunnel
 

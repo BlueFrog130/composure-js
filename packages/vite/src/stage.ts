@@ -35,7 +35,9 @@ export async function withinLimit<T>(
       reject(new StageError(stage, `no ${waitingFor} within ${ms / 1000}s${last ? ` (last: ${last})` : ""}`));
     }, ms);
   });
-  const work = run((what) => void (last = what), controller.signal);
+  // In an async function: a `run` that throws at once fails the stage, instead of leaving the limit
+  // above running with nobody to catch it.
+  const work = (async () => run((what) => void (last = what), controller.signal))();
   work.then(
     (value) => {
       if (timedOut) late?.(value);
