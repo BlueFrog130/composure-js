@@ -5,7 +5,7 @@ import { type InteractionResponse, MessageFlags } from "../discord.ts";
 import { DiscordApiError } from "../errors.ts";
 import { type RequestBody, type ResponseBody, RestClient, type RestOptions } from "./client.ts";
 import { type MessageInput, toMessageBody } from "./message.ts";
-import { asEdit, hasFlag, type Json, type Shown } from "../response.ts";
+import { applied, asEdit, hasFlag, type Json, type Shown } from "../response.ts";
 import * as ROUTES from "./routes.ts";
 import { multipart } from "../transport.ts";
 
@@ -40,8 +40,8 @@ export class InteractionClient {
   }
 
   /** @internal Notes what a message shows now, so an edit of it is one Discord accepts. */
-  note({ flags, content, embeds }: Shown, id = ORIGINAL): void {
-    this.#shown.set(id, { flags, content, embeds });
+  note(shown: Shown, id = ORIGINAL): void {
+    this.#shown.set(id, shown);
   }
 
   getOriginal(): Promise<Message> {
@@ -94,12 +94,11 @@ export class InteractionClient {
 
   /** Sends `message` as an edit of `id`, fitted to what that message shows. */
   async #edit<T>(id: string, message: MessageInput<object>, send: (body: Json, files: readonly Upload[]) => Promise<T>): Promise<T> {
-    const isPrivate = hasFlag(this.#shown.get(id), MessageFlags.Ephemeral);
-    const { json, files } = await toMessageBody(message, { ephemeral: isPrivate, route: this.route });
+    const { json, files } = await toMessageBody(message, { ephemeral: hasFlag(this.#shown.get(id), MessageFlags.Ephemeral), route: this.route });
     const shown = this.#shown.get(id);
     const body = asEdit(json, shown);
     const result = await send(body, files);
-    this.note({ ...shown, ...body, flags: (shown?.flags ?? 0) | ((body.flags as number | undefined) ?? 0) }, id);
+    this.note(applied(shown, body), id);
     return result;
   }
 

@@ -95,11 +95,10 @@ class Loaded<T> {
 
   get(option: string, load: () => MaybePromise<T>, timeout = 10_000, platform?: Platform): Promise<T> {
     if (this.#loading) return this.#loading;
-    const loading = (async () => {
-      const loaded = await raceTimer((async () => load())(), timeout);
+    const loading = raceTimer((async () => load())(), timeout).then((loaded) => {
       if (loaded === TIMED_OUT) throw new Error(`The App's ${option} loader did not finish within ${timeout}ms (loadTimeout)`);
       return loaded;
-    })();
+    });
     this.#loading = loading;
     const settled = loading.then(
       () => {},

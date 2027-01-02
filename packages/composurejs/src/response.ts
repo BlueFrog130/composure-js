@@ -46,10 +46,6 @@ export function deferredOutput(deferred: Deferred): DeferredOutput {
   return { [DEFER]: deferred };
 }
 
-function isDeferred(value: unknown): value is DeferredOutput {
-  return typeof value === "object" && value !== null && DEFER in value;
-}
-
 /** Splits `Ephemeral(x)` into `x` and whether it was wrapped. */
 export function unwrapEphemeral(output: Output): [Output, boolean] {
   return has(output, EPHEMERAL) ? [output[EPHEMERAL], true] : [output, false];
@@ -70,17 +66,13 @@ export function Reply(output: Output): Output {
   return { [REPLY]: output } as unknown as Output;
 }
 
-/** Splits `Reply(x)` into `x` and whether it was wrapped. */
-export function unwrapReply(output: Output): [Output, boolean] {
-  return has(output, REPLY) ? [output[REPLY], true] : [output, false];
-}
-
 /** @internal Markup returned from a click on a message: updates that message, or opens a returned modal. */
 export function rerendered(output: Output): Output {
   return { [RERENDER]: output } as unknown as Output;
 }
 
-const has = <K extends symbol>(value: unknown, key: K): value is Record<K, Output> => typeof value === "object" && value !== null && key in value;
+const has = <K extends symbol>(value: unknown, key: K): value is Record<K, K extends typeof DEFER ? Deferred : Output> =>
+  typeof value === "object" && value !== null && key in value;
 
 /** What core reads of a message already shown: a clicked message, or the last one sent. */
 export interface Shown {
@@ -91,7 +83,12 @@ export interface Shown {
 
 export type Json = Record<string, unknown>;
 
-export const hasFlag = (message: { flags?: unknown } | undefined, flag: number): boolean => (((message?.flags as number | undefined) ?? 0) & flag) !== 0;
+const flagsOf = (message: { flags?: unknown } | undefined): number => (message?.flags as number | undefined) ?? 0;
+
+export const hasFlag = (message: { flags?: unknown } | undefined, flag: number): boolean => (flagsOf(message) & flag) !== 0;
+
+/** What a message that showed `shown` shows once `body` is applied to it. */
+export const applied = (shown: Shown | undefined, body: Json): Shown => ({ ...shown, ...body, flags: flagsOf(shown) | flagsOf(body) });
 
 /** Text as a message body, checked against Discord's rules for `content`. */
 export function textBody(text: string): Json {
@@ -117,16 +114,16 @@ export function checkBody<T extends object>(body: T): T {
  * change whether a message is ephemeral, so that flag goes.
  */
 export function asEdit(body: Json, shown: Shown = {}): Json {
-  let { flags, ...rest } = body as Json & { flags?: number };
+  let { flags: _, ...rest } = body;
+  let flags = flagsOf(body) & ~MessageFlags.Ephemeral;
   const wasV2 = hasFlag(shown, MessageFlags.IsComponentsV2);
   if (hasFlag(body, MessageFlags.IsComponentsV2)) {
     if (!wasV2) rest = { ...(shown.content && { content: null }), ...(shown.embeds?.length && { embeds: [] }), ...rest };
   } else if (wasV2 && rest.content && !(rest.embeds as unknown[] | undefined)?.length) {
     const { content, components = [], ...other } = rest;
     rest = { ...other, components: [{ type: 10, content }, ...(components as unknown[])] };
-    flags = (flags ?? 0) | MessageFlags.IsComponentsV2;
+    flags |= MessageFlags.IsComponentsV2;
   }
-  flags = (flags ?? 0) & ~MessageFlags.Ephemeral;
   return flags ? { ...rest, flags } : rest;
 }
 
@@ -155,15 +152,14 @@ export async function toAnswer(output: Output | undefined | void, interaction: I
   if (output instanceof Promise) return toAnswer(await output, interaction, route);
   if (has(output, EPHEMERAL)) {
     const inner = output[EPHEMERAL];
-    if (isDeferred(inner)) {
+    if (has(inner, DEFER)) {
       if (inner[DEFER].kind === "update") throw new ResponseError("deferUpdate edits the component's message, which cannot become ephemeral");
       return toAnswer(deferredOutput({ ...inner[DEFER], ephemeral: true }), interaction, route);
     }
-    const answer = await toAnswer(inner, interaction, route);
-    if (answer.response.type !== ResponseType.ChannelMessageWithSource) throw new ResponseError("Ephemeral only applies to new messages, not to Update, modals or deferrals");
+    const answer = messageOnly("Ephemeral", await toAnswer(inner, interaction, route));
     return messageAnswer(asEphemeral(dataOf(answer)), answer.files);
   }
-  if (isDeferred(output)) {
+  if (has(output, DEFER)) {
     const deferred = output[DEFER];
     if (deferred.kind === "update") checkUpdates("deferUpdate", interaction);
     return { response: deferralResponse(deferred), files: [], deferred };
@@ -174,9 +170,7 @@ export async function toAnswer(output: Output | undefined | void, interaction: I
     return answer.response.type === ResponseType.ChannelMessageWithSource ? update(answer, interaction) : answer;
   }
   if (has(output, UPDATE)) {
-    const answer = await toAnswer(output[UPDATE], interaction, route);
-    if (answer.response.type !== ResponseType.ChannelMessageWithSource) throw new ResponseError("Update takes a message, not a modal or deferral");
-    return update(answer, interaction);
+    return update(messageOnly("Update", await toAnswer(output[UPDATE], interaction, route)), interaction);
   }
   if (isNode(output)) {
     const rendered = await render(output, { route });
@@ -186,7 +180,7 @@ export async function toAnswer(output: Output | undefined | void, interaction: I
     }
     return messageAnswer(rendered.data, rendered.files);
   }
-  if (typeof output === "object" && output !== null && typeof (output as { type?: unknown }).type === "number") {
+  if (typeof (output as { type?: unknown } | undefined | null)?.type === "number") {
     const response = output as InteractionResponse;
     const { type } = response;
     if (type === ResponseType.UpdateMessage || type === ResponseType.DeferredMessageUpdate) checkUpdates(`A response of type ${type}`, interaction);
@@ -196,13 +190,19 @@ export async function toAnswer(output: Output | undefined | void, interaction: I
   throw new ResponseError(`A handler returned ${output === undefined ? "nothing" : typeof output}; return a string, a View or a response`);
 }
 
+/** `answer`, which must send a new message. */
+export function messageOnly(what: string, answer: Answer): Answer {
+  if (answer.response.type !== ResponseType.ChannelMessageWithSource) throw new ResponseError(`${what} takes a new message, not an Update, a modal or a deferral`);
+  return answer;
+}
+
 /** The HTTP answer a deferral sends. */
 export function deferralResponse({ kind, ephemeral }: Deferral): InteractionResponse {
   if (kind === "update") return { type: ResponseType.DeferredMessageUpdate };
   return { type: ResponseType.DeferredChannelMessageWithSource, ...(ephemeral && { data: { flags: MessageFlags.Ephemeral } }) };
 }
 
-export const asEphemeral = (data: Json): Json => ({ ...data, flags: ((data.flags as number | undefined) ?? 0) | MessageFlags.Ephemeral });
+export const asEphemeral = (data: Json): Json => ({ ...data, flags: flagsOf(data) | MessageFlags.Ephemeral });
 
 /** An Answer that sends a new message. */
 export const messageAnswer = (data: object, files: Upload[] = []): Answer => ({ response: { type: ResponseType.ChannelMessageWithSource, data }, files });
@@ -219,10 +219,5 @@ function update(answer: Answer, interaction: Interaction): Answer {
 
 /** Only a click, or a modal opened by one, has a message to update. */
 function checkUpdates(what: string, interaction: Interaction): void {
-  if (interaction.type !== InteractionType.MessageComponent && interaction.type !== InteractionType.ModalSubmit) {
-    throw new ResponseError(`${what} only answers component clicks and modal submits`);
-  }
-  if (interaction.type === InteractionType.ModalSubmit && !sourceMessage(interaction)) {
-    throw new ResponseError(`${what} needs a message to update, and this modal was opened by a Command; answer with a new message`);
-  }
+  if (!sourceMessage(interaction)) throw new ResponseError(`${what} needs a clicked message, which a Command and a modal opened by one do not have; answer with a new message`);
 }

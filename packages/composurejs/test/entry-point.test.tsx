@@ -86,8 +86,8 @@ describe("c.launchActivity", () => {
       expect(requests.map((r) => [r.method, r.json])).toEqual([["PATCH", { content: "Something went wrong." }]]);
     }
     expect(entries.filter((e) => e.level === "error").map((e) => (e.error as Error).message)).toEqual([
-      "An Activity cannot launch once the Interaction was deferred: launch it before other slow work, or set autoDefer: false",
-      "An Activity cannot launch once the Interaction was deferred: launch it before other slow work, or set autoDefer: false",
+      "A deferred Interaction can only be answered with a message: open a modal or launch an Activity before other slow work, or set autoDefer: false",
+      "A deferred Interaction can only be answered with a message: open a modal or launch an Activity before other slow work, or set autoDefer: false",
     ]);
   });
 });

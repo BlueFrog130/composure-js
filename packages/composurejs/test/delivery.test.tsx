@@ -415,7 +415,7 @@ test("a modal opened by a Command has no message to update", async () => {
     const app = new App({ logger }).command(ask);
     const res = await answer(app, (await answer(app, chatInput("ask"))).submit({ why: "y" }));
     expect([res.type, res.text]).toEqual([4, "Something went wrong."]);
-    expect((entries.at(-1)?.error as Error).message).toMatch(/opened by a Command/);
+    expect((entries.at(-1)?.error as Error).message).toMatch(/needs a clicked message/);
   }
 });
 

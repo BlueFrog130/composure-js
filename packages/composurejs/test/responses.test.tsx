@@ -46,7 +46,7 @@ describe("responses", () => {
     await answer(app, chatInput("a"));
     await answer(app, component("x"));
     expect(entries.map((e) => (e.error as Error).message)).toEqual([
-      "Ephemeral only applies to new messages, not to Update, modals or deferrals",
+      "Ephemeral takes a new message, not an Update, a modal or a deferral",
       "Update cannot change whether a message is ephemeral",
     ]);
   });
@@ -98,8 +98,7 @@ describe("files", () => {
     expect(entries.find((e) => e.level === "error")).toMatchObject({
       level: "error",
       msg: "Answering through the callback endpoint failed",
-      status: 400,
-      route: "POST /interactions/{interaction_id}/{interaction_token}/callback",
+      error: { status: 400, route: "POST /interactions/{interaction_id}/{interaction_token}/callback" },
     });
     expect(JSON.stringify(entries)).not.toContain("test-interaction-token");
   });

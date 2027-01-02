@@ -1,8 +1,6 @@
 // Custom ID State (ADR 0009, 0015): fields joined by `:`, `\` escaping `:` and `\`. Never JSON or
 // base64. Captured values describe their own type with a one-letter tag, so no schema is needed.
 
-import type { AutoDeferSetting } from "./command.ts";
-
 /** Returned when text does not decode; the Interaction goes to the Fallback. */
 export const FAIL: unique symbol = Symbol("composurejs.decodeFailed");
 export type Fail = typeof FAIL;
@@ -31,7 +29,7 @@ export function splitFields(text: string): string[] | undefined {
   return out;
 }
 
-const ROUTE_KEY_LENGTH = 5;
+export const ROUTE_KEY_LENGTH = 5;
 
 /**
  * The Owning Route key of a top-level Command (ADR 0026): 5 base-36 characters of an FNV-1a hash of
@@ -44,21 +42,6 @@ export function routeKey(type: number, name: string): string {
     hash = Math.imul(hash, 0x01000193);
   }
   return ((hash >>> 0) % 36 ** ROUTE_KEY_LENGTH).toString(36).padStart(ROUTE_KEY_LENGTH, "0");
-}
-
-/**
- * An Owning Route key with a subcommand's own Auto Defer setting after it (ADR 0027), since the key
- * names only the top-level Command: `0` off, `1` ephemeral, nothing when the Command's applies.
- */
-export function markRoute(route: string, autoDefer: AutoDeferSetting | undefined): string {
-  return autoDefer === undefined ? route : route + (autoDefer ? "1" : "0");
-}
-
-/** Splits what {@link markRoute} joined. */
-export function unmarkRoute(marked: string): [route: string, autoDefer: AutoDeferSetting | undefined] {
-  const mark = marked.slice(ROUTE_KEY_LENGTH);
-  if (mark !== "0" && mark !== "1") return [marked, undefined];
-  return [marked.slice(0, ROUTE_KEY_LENGTH), mark === "1" ? "ephemeral" : false];
 }
 
 /** Splits the Owning Route off a handler's `custom_id`: `id~route:fields` → route and `id:fields`. */

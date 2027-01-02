@@ -34,28 +34,24 @@ export class Context<E extends Env = Env, I extends Interaction = Interaction> {
   readonly log: Logger;
   /** REST authorized by this Interaction's token: follow-ups and the original response. */
   readonly client: InteractionClient;
-  readonly #platform: Platform | undefined;
+  readonly #init: ContextInit<E, I>;
   readonly #vars: Record<string, unknown> = {};
-  readonly #credentials: Credentials;
-  readonly #rest: RestOptions;
   #bot: BotClient | undefined;
 
   constructor(init: ContextInit<E, I>) {
     this.interaction = init.interaction;
     this.env = init.env;
     this.data = init.data;
-    this.#platform = init.platform;
     this.log = init.logger;
     this.client = init.client;
-    this.#credentials = init.credentials;
-    this.#rest = init.rest;
+    this.#init = init;
   }
 
   /** REST authorized by the bot token, for the Endpoints in `composurejs/rest`. Throws when the Credentials have none. */
   get bot(): BotClient {
-    const { token } = this.#credentials;
+    const { token } = this.#init.credentials;
     if (!token) throw new CredentialsError("c.bot needs a bot token: set DISCORD_TOKEN (or Credentials.token)");
-    return (this.#bot ??= new BotClient(token, { ...this.#rest, route: this.client.route }));
+    return (this.#bot ??= new BotClient(token, { ...this.#init.rest, route: this.client.route }));
   }
 
   /**
@@ -140,7 +136,7 @@ export class Context<E extends Env = Env, I extends Interaction = Interaction> {
       this.log.error({ msg: "Background Work failed", error: serializeError(error) });
     });
     // Without a platform waitUntil the work still runs, untracked.
-    this.#platform?.waitUntil?.(logged);
+    this.#init.platform?.waitUntil?.(logged);
   }
 
   /** Answers with `output`, visible only to the invoking user. */

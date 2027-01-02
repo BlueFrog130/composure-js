@@ -6,12 +6,10 @@ import type {
   APIApplicationCommandInteraction,
   APIInteractionDataResolved,
   APIMessage,
-  APIMessageComponentInteraction,
-  APIModalSubmitInteraction,
 } from "discord-api-types/v10";
-import type { Built } from "./app.ts";
-import { FAIL, markRoute, splitRoute, unmarkRoute } from "./codec.ts";
-import type { AnyCommand, AutoDeferSetting, Command, Group } from "./command.ts";
+import type { Built, RouteEntry } from "./app.ts";
+import { FAIL, ROUTE_KEY_LENGTH, splitRoute } from "./codec.ts";
+import type { AnyCommand, AutoDeferSetting, Command } from "./command.ts";
 import type { Context } from "./context.ts";
 import { type Interaction, type InteractionResponse, InteractionType, ResponseType } from "./discord.ts";
 import { GENERIC_ERROR_MESSAGE } from "./error-renderer.ts";
@@ -20,8 +18,8 @@ import { dispatchHandler } from "./handlers.ts";
 import { isNode } from "./jsx/node.ts";
 import { LIMITS } from "./jsx/render.ts";
 import { runChain } from "./middleware.ts";
-import { type Choice, OptionType, resolveOptions, resolveUser } from "./options.ts";
-import { Ephemeral, type Output, rerendered, sourceMessage, unwrapReply } from "./response.ts";
+import { type Choice, resolveOptions, resolveUser } from "./options.ts";
+import { Ephemeral, type Output, rerendered, sourceMessage } from "./response.ts";
 import type { Env } from "./types.ts";
 
 export const OUTDATED_MESSAGE = "This message is outdated.";
@@ -29,55 +27,69 @@ export const OUTDATED_MESSAGE = "This message is outdated.";
 export const NO_CHOICES: InteractionResponse = { type: ResponseType.ApplicationCommandAutocompleteResult, data: { choices: [] } };
 
 export function dispatch<E extends Env>(built: Built<E>, c: Context<E>): Promise<Output> {
-  const interaction = c.interaction;
-  switch (interaction.type) {
-    case InteractionType.ApplicationCommand: {
-      const entry = built.commands.get(`${interaction.data.type}:${interaction.data.name}`);
-      if (!entry) {
-        return runChain(built.middleware, c, () => {
-          throw new UnknownCommandError(interaction.data.name);
-        });
-      }
-      c.client.route = markRoute(entry.route, leafOf(entry.command, interaction.data as CommandData)?.autoDefer);
-      return runChain(entry.chain, c, () => invokeCommand(entry.command, c as Context<E, APIApplicationCommandInteraction>));
-    }
-    case InteractionType.ApplicationCommandAutocomplete: {
-      const entry = built.commands.get(`${interaction.data.type}:${interaction.data.name}`);
-      return runChain(entry?.chain ?? built.middleware, c, () => (entry ? autocomplete(entry.command, c as Context<E, APIApplicationCommandAutocompleteInteraction>) : NO_CHOICES));
-    }
-    case InteractionType.MessageComponent:
-    case InteractionType.ModalSubmit: {
-      // A click runs the middleware of the Command that rendered the handler, its Owning Route
-      // (ADR 0026); one that no longer exists gets the Fallback, never a shorter chain.
-      const { route, entry, customId } = ownerOf(built, interaction);
-      if (entry) c.client.route = route;
-      return runChain(entry?.chain ?? built.middleware, c, async () => {
+  const { interaction } = c;
+  // A click runs the middleware of the Command that rendered the handler, its Owning Route
+  // (ADR 0026); one that no longer exists gets the Fallback, never a shorter chain.
+  const { entry, route, customId } = ownerOf(built, interaction);
+  if (entry) c.client.route = route;
+  return runChain(entry?.chain ?? built.middleware, c, async () => {
+    switch (interaction.type) {
+      case InteractionType.ApplicationCommand:
+        if (!entry) throw new UnknownCommandError(interaction.data.name);
+        return invokeCommand(entry.command, c as Context<E, APIApplicationCommandInteraction>);
+      case InteractionType.ApplicationCommandAutocomplete:
+        return entry ? autocomplete(entry.command, c as Context<E, APIApplicationCommandAutocompleteInteraction>) : NO_CHOICES;
+      case InteractionType.MessageComponent:
+      case InteractionType.ModalSubmit: {
         const output = route !== undefined && !entry ? FAIL : await dispatchHandler(c, customId);
-        if (output === FAIL) {
-          // An unknown handler id or route, or captures that no longer decode: the Fallback (ADR 0015).
-          c.log.debug({ msg: "Fallback" });
-          return Ephemeral(OUTDATED_MESSAGE);
-        }
-        return rerender(output, interaction);
-      });
+        if (output !== FAIL) return rerender(output, interaction);
+        // An unknown handler id or route, or captures that no longer decode: the Fallback (ADR 0015).
+        c.log.debug({ msg: "Fallback" });
+        return Ephemeral(OUTDATED_MESSAGE);
+      }
+      default:
+        // A kind this version does not know (ADR 0003): answer, never crash.
+        c.log.warn({ msg: "Unknown interaction type" });
+        return Ephemeral(GENERIC_ERROR_MESSAGE);
     }
-    default:
-      // A kind this version does not know (ADR 0003): answer, never crash.
-      c.log.warn({ msg: "Unknown interaction type" });
-      return runChain(built.middleware, c, () => Ephemeral(GENERIC_ERROR_MESSAGE));
-  }
+  });
 }
 
-/** The Owning Route a handler's `custom_id` names, the Command it belongs to if that still exists, and its Auto Defer setting. */
-export function ownerOf<E extends Env>(built: Built<E>, interaction: APIMessageComponentInteraction | APIModalSubmitInteraction) {
-  const { route, customId } = splitRoute((interaction.data as { custom_id?: string } | undefined)?.custom_id ?? "");
-  const [key, autoDefer] = unmarkRoute(route ?? "");
-  const entry = built.routes.get(key);
-  return { route, entry, customId, autoDefer: autoDefer ?? entry?.command.autoDefer };
+/** The top-level Command an Interaction belongs to: the one it names, or the one that rendered its handler. */
+interface Owner<E extends Env> {
+  /** Undefined when this version of the bot has no such Command. */
+  entry: RouteEntry<E> | undefined;
+  /** What the handlers rendered for this Interaction are marked with. */
+  route: string | undefined;
+  /** A handler's `custom_id` without the route. */
+  customId: string;
+  autoDefer: AutoDeferSetting | undefined;
+}
+
+/**
+ * Finds the Owner, reading the data with care: it may not match the types.
+ *
+ * A route names only the top-level Command, so a subcommand's own Auto Defer setting follows its
+ * key as one character, `0` for `false` and `1` for `"ephemeral"` (ADR 0027). Without one, the
+ * Command's applies.
+ */
+export function ownerOf<E extends Env>(built: Built<E>, interaction: Interaction): Owner<E> {
+  const data = ((interaction as { data?: unknown }).data ?? {}) as CommandData & { custom_id?: string };
+  const { route, customId } = splitRoute(data.custom_id ?? "");
+  if (route !== undefined) {
+    const entry = built.routes.get(route.slice(0, ROUTE_KEY_LENGTH));
+    const mark = route[ROUTE_KEY_LENGTH];
+    return { entry, route, customId, autoDefer: mark === "0" ? false : mark === "1" ? "ephemeral" : entry?.command.autoDefer };
+  }
+  const entry = built.commands.get(`${data.type}:${data.name}`);
+  const own = entry && findLeaf(entry.command, data.options)?.autoDefer;
+  return { entry, route: entry && entry.route + (own === undefined ? "" : own ? "1" : "0"), customId, autoDefer: own ?? entry?.command.autoDefer };
 }
 
 /** Command data of any command type, read field by field. */
-export interface CommandData {
+interface CommandData {
+  type?: number;
+  name?: string;
   options?: APIApplicationCommandInteractionDataOption[];
   resolved?: APIInteractionDataResolved & { messages?: Record<string, APIMessage> };
   target_id?: string;
@@ -88,9 +100,7 @@ export interface CommandData {
  * and `c.ephemeral(..)` answer with a new one, as does anything answering a modal opened by a Command.
  */
 function rerender(output: Output, interaction: Interaction): Output {
-  const [inner, reply] = unwrapReply(output);
-  if (reply) return inner;
-  return sourceMessage(interaction) && (isNode(output) || output instanceof Promise) ? rerendered(output) : output;
+  return sourceMessage(interaction) && isNode(output) ? rerendered(output) : output;
 }
 
 function invokeCommand<E extends Env>(command: AnyCommand<E>, c: Context<E, APIApplicationCommandInteraction>) {
@@ -102,15 +112,12 @@ function invokeCommand<E extends Env>(command: AnyCommand<E>, c: Context<E, APIA
       if (!found) throw new InvalidOptionsError(`No subcommand of "/${command.name}" matches the Interaction`);
       return found.leaf.handler(c as never, resolveOptions(found.leaf.options, found.options, data.resolved) as never);
     }
-    case "user": {
-      const target = data.target_id ? resolveUser(data.target_id, data.resolved) : undefined;
-      if (!target) throw new InvalidOptionsError(`User Command "${command.name}" has no resolved target user`);
-      return command.handler(c as never, target);
-    }
+    case "user":
     case "message": {
-      const target = data.target_id ? data.resolved?.messages?.[data.target_id] : undefined;
-      if (!target) throw new InvalidOptionsError(`Message Command "${command.name}" has no resolved target message`);
-      return command.handler(c as never, target);
+      const id = data.target_id ?? "";
+      const target = command.kind === "user" ? resolveUser(id, data.resolved) : data.resolved?.messages?.[id];
+      if (!target) throw new InvalidOptionsError(`The Interaction for "${command.name}" has no target ${command.kind}`);
+      return command.handler(c as never, target as never);
     }
     case "entryPoint":
       return command.handler(c as never);
@@ -124,27 +131,18 @@ interface Leaf<E extends Env> {
   autoDefer?: AutoDeferSetting | undefined;
 }
 
-/** The subcommand a Group's Interaction addresses, if it is one. */
-export function leafOf<E extends Env>(command: AnyCommand<E> | undefined, data: CommandData | undefined): Leaf<E> | undefined {
-  return command?.kind === "group" ? findLeaf(command, data?.options) : undefined;
-}
-
-/** The Command a Group's Interaction addresses, with that Command's raw Options. */
-function findLeaf<E extends Env>(command: Command<E> | Group<E>, options: APIApplicationCommandInteractionDataOption[] | undefined): Leaf<E> | undefined {
+/** The Command with Options an Interaction addresses, itself or a Group's subcommand, with its raw Options. */
+function findLeaf<E extends Env>(command: AnyCommand<E>, options: APIApplicationCommandInteractionDataOption[] | undefined): Leaf<E> | undefined {
   if (command.kind === "command") return { leaf: command, options: options as APIApplicationCommandInteractionDataBasicOption[] | undefined };
-  const first = options?.[0];
-  const sub = first && command.subcommands.find((s) => s.name === first.name);
-  if (!first || !sub) return undefined;
-  if (first.type === OptionType.SubcommandGroup && sub.kind === "group") {
-    const found = findLeaf(sub, first.options);
-    return found && { ...found, autoDefer: found.autoDefer ?? sub.autoDefer };
-  }
-  if (first.type === OptionType.Subcommand && sub.kind === "command") return { leaf: sub, options: first.options, autoDefer: sub.autoDefer };
-  return undefined;
+  if (command.kind !== "group") return undefined;
+  // Names are unique within a Group, so what the name finds is what was invoked.
+  const first = options?.[0] as { name: string; options?: APIApplicationCommandInteractionDataOption[] } | undefined;
+  const sub = command.subcommands.find((s) => s.name === first?.name);
+  const found = sub && findLeaf(sub, first?.options);
+  return found && { ...found, autoDefer: found.autoDefer ?? sub.autoDefer };
 }
 
 async function autocomplete<E extends Env>(command: AnyCommand<E>, c: Context<E, APIApplicationCommandAutocompleteInteraction>): Promise<Output> {
-  if (command.kind !== "command" && command.kind !== "group") return NO_CHOICES;
   const found = findLeaf(command, c.interaction.data.options as APIApplicationCommandInteractionDataOption[]);
   const focused = found?.options?.find((o) => "focused" in o && o.focused);
   const handler = found && focused && found.leaf.options[focused.name]?.spec.autocomplete;
