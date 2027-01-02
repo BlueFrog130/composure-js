@@ -20,28 +20,6 @@ export interface RouteEntry<E extends Env = RegisteredEnv> {
   route: string;
 }
 
-/** The App tree flattened for dispatch. */
-export interface Built<E extends Env = RegisteredEnv> {
-  /** Keyed by `${type}:${name}`. */
-  commands: Map<string, RouteEntry<E>>;
-  /** The same entries, keyed by Owning Route key. */
-  routes: Map<string, RouteEntry<E>>;
-  /** The root App's middleware: for Interactions that belong to no Command. */
-  middleware: Middleware<E>[];
-  onError: ErrorRenderer<E> | undefined;
-  onCustomId: CustomIdHandler<E> | undefined;
-  logger: Logger;
-  maxSignatureAge: number;
-  transport: Transport;
-  maxRateLimitWait: number;
-  requestTimeout: number;
-  allowedMentions: AllowedMentions | undefined;
-  events: EventHandler<E> | undefined;
-  eventsPath: string;
-  /** Auto Defer's threshold in ms, or undefined when off. */
-  autoDeferAfter: number | undefined;
-}
-
 /** What at most one App in a tree may set: a bot has one Error Renderer, one events URL, and one answer for an id nobody knows. */
 const ONCE = ["onError", "onCustomId", "events"] as const;
 export type Once = (typeof ONCE)[number];
@@ -56,6 +34,25 @@ export interface Listing<E extends Env> {
   events?: EventHandler<E> | undefined;
 }
 
+/** The App tree flattened for dispatch. */
+export interface Built<E extends Env = RegisteredEnv> extends Pick<Listing<E>, Once> {
+  /** Keyed by `${type}:${name}`. */
+  commands: Map<string, RouteEntry<E>>;
+  /** The same entries, keyed by Owning Route key. */
+  routes: Map<string, RouteEntry<E>>;
+  /** The root App's middleware: for Interactions that belong to no Command. */
+  middleware: Middleware<E>[];
+  logger: Logger;
+  maxSignatureAge: number;
+  transport: Transport;
+  maxRateLimitWait: number;
+  requestTimeout: number;
+  allowedMentions: AllowedMentions | undefined;
+  eventsPath: string;
+  /** Auto Defer's threshold in ms, or undefined when off. */
+  autoDeferAfter: number | undefined;
+}
+
 /**
  * Flattens `root` and every App it routes to, checking the rules that span the tree; throws an
  * {@link AppConfigError} naming the path of what breaks one. `listingOf` reads an App's Listing.
@@ -66,15 +63,12 @@ export function buildTree<E extends Env>(root: App<E>, listingOf: (app: App<E>) 
     commands: new Map(),
     routes: new Map(),
     middleware: [...middleware],
-    onError: undefined,
-    onCustomId: undefined,
     logger,
     maxSignatureAge: options.maxSignatureAge ?? 300,
     transport: options.transport ?? fetchTransport,
     maxRateLimitWait: options.maxRateLimitWait ?? 2000,
     requestTimeout: options.requestTimeout ?? 10_000,
     allowedMentions: checkMentions(options.allowedMentions),
-    events: undefined,
     eventsPath: options.eventsPath ?? "/events",
     autoDeferAfter: options.autoDefer === false ? undefined : (options.autoDefer?.after ?? 2000),
   };
@@ -129,9 +123,9 @@ function checkMentions(mentions: AllowedMentions | undefined): AllowedMentions |
   return mentions;
 }
 
-function describe(command: AnyCommand<any>): string {
-  if (command.kind === "user") return `User Command "${command.name}"`;
-  if (command.kind === "message") return `Message Command "${command.name}"`;
-  if (command.kind === "entryPoint") return `Entry Point "${command.name}"`;
-  return `Command "/${command.name}"`;
+const KINDS: Record<string, string> = { user: "User Command", message: "Message Command", entryPoint: "Entry Point" };
+
+/** A Command as an error names it. */
+function describe({ kind, name }: AnyCommand<any>): string {
+  return KINDS[kind] ? `${KINDS[kind]} "${name}"` : `Command "/${name}"`;
 }
