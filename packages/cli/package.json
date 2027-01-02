@@ -35,8 +35,7 @@
   },
   "scripts": {
     "build": "tsdown",
-    "typecheck": "tsc -p tsconfig.json",
-    "prepack": "node -e \"require('fs').copyFileSync('../../LICENSE','LICENSE')\""
+    "typecheck": "tsc -p tsconfig.json"
   },
   "peerDependencies": {
     "composurejs": "workspace:^",
