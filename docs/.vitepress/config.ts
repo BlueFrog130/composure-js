@@ -59,11 +59,20 @@ export default defineConfig({
           text: "Build",
           items: [
             { text: "Commands", link: "/guide/commands" },
+            { text: "The Context", link: "/guide/context" },
             { text: "Responses", link: "/guide/responses" },
             { text: "Components", link: "/guide/components" },
             { text: "Handlers and Views", link: "/guide/views" },
             { text: "Deferring", link: "/guide/deferring" },
             { text: "Middleware", link: "/guide/middleware" },
+            { text: "Security", link: "/guide/security" },
+          ],
+        },
+        {
+          text: "Recipes",
+          items: [
+            { text: "Messages and buttons", link: "/guide/recipes" },
+            { text: "Storage and cooldowns", link: "/guide/storage" },
           ],
         },
         {
