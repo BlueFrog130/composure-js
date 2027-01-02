@@ -45,7 +45,7 @@ Each click is a new HTTP request. It may reach a different isolate, or arrive af
 
 <CounterDemo />
 
-To do this, `@composurejs/vite` compiles every `onClick`, `onSelect` and `onSubmit` written as a function:
+To do this, `@composurejs/vite` compiles every `onClick`, `onSelect` and `onSubmit` written as a function (and [your components' own `on..` props](#where-a-handler-can-come-from)):
 
 1. It hoists the function to module scope under a stable **handler id**.
 2. It finds what the function reads from the functions around it. Here that's `owner`, `count` and the loop's `step`. A command handler's `c` counts too.
@@ -94,12 +94,41 @@ export const Menu = ({ page }: { page: number }) => (
 )
 ```
 
-The handler is compiled where it is written (`<Primary onClick={..}>`), and `Primary` receives its reference. A handler made by a call (`onClick={make(x)}`), a local that does not hold a function written there (`const go = make(x)`), and one declared with `let` cannot be hoisted and are compile errors. So is a hoisted handler that reads a function declared inside a function, including a local handler naming itself: declare that function inside the handler, or at module scope. One message cannot place the same handler with the same captures twice, since each `custom_id` must be unique.
+A component can name its handler props itself. Any prop called `on` and a capital letter takes the same functions, which the component places on a tag or passes on:
+
+```tsx twoslash
+import { Button, type ClickHandler, Row, Text } from "composurejs"
+// ---cut---
+const Confirm = ({ question, onConfirm, onCancel }: { question: string; onConfirm: ClickHandler; onCancel: ClickHandler }) => (
+  <>
+    <Text>{question}</Text>
+    <Row>
+      <Button style="danger" onClick={onConfirm}>
+        Yes
+      </Button>
+      <Button onClick={onCancel}>No</Button>
+    </Row>
+  </>
+)
+
+export const DeleteRole = ({ id }: { id: string }) => (
+  <Confirm
+    question={`Delete <@&${id}>?`}
+    onConfirm={(c) => c.reply(`Deleted ${id}`)}
+    onCancel={() => <Text>Kept.</Text>}
+  />
+)
+```
+
+Such a prop still holds an ordinary function, so a component can also call one while it renders (`onItem(item)`), and then it may read anything. The rules for handlers apply only once it is placed on a button, select or modal. Pass it on as it is: `onClick={(c) => onConfirm(c)}` captures a function, which cannot travel in a `custom_id`.
+
+The handler is compiled where it is written (`<Primary onClick={..}>`), and `Primary` receives its reference. Taking it from `props` first works too: `const { onClick } = props`. A handler made by a call (`onClick={make(x)}`), a local that does not hold a function written there (`const go = make(x)`), and one declared with `let` cannot be hoisted and are compile errors. So is a hoisted handler that reads a function declared inside a function, including a local handler naming itself: declare that function inside the handler, or at module scope. One message cannot place the same handler with the same captures twice, since each `custom_id` must be unique.
 
 ## What a handler may read
 
 - **Strings, numbers, booleans** (and `null` / `undefined`) from props, locals and loop variables. Read the part you need: `item.id`, not `item`. Capturing an object or a function fails at render, saying what to capture instead (reading a function declared inside a function fails at compile time).
-- **Anything at module scope**: imports, constants, other components. A component a handler renders must be defined at module scope; one defined inside a function is a compile error.
+- **Nothing of the function around it but its variables.** `this`, `super` and `arguments` of an enclosing method or function are compile errors: read what you need into a `const` first.
+- **Anything at module scope**: imports, constants, other components. A name that the module neither declares nor imports, and that isn't a global of a runtime or a key of Vite's `define`, is a compile error; read a global of your own as `globalThis.name`. A component a handler renders must be defined at module scope; one defined inside a function is a compile error.
 - **Not too much.** Everything captured must fit in 100 characters. Carry an id and load the rest instead, for example in an async component:
 
 ```tsx twoslash
@@ -118,9 +147,11 @@ export const Profile = async ({ id }: { id: string }) => {
 
 ## Ids, deploys, and `named()`
 
-Messages stay in channels for months, so their buttons must keep working across deploys. A generated id is a hash of the file, the declaration around the handler (`Counter`), its position there, and what it captures. Editing the handler's body, or anything else in the file, keeps the id. Moving or renaming it, reordering handlers within one component, or capturing something new changes it. Old buttons then answer "This message is outdated.", never with the wrong handler.
+Messages stay in channels for months, so their buttons must keep working across deploys. A generated id is a hash of the file, the declaration around the handler (`Counter`), its position there, and what it captures. Editing the handler's body, or anything else in the file, keeps the id. Moving it to another component or file, renaming its component, or capturing something new changes it, and old buttons then answer "This message is outdated.".
 
-The [Handler Lock](./deploying#the-handler-lock) catches such changes before they ship. For messages meant to last, such as role menus or polls, give the handler a fixed id:
+Because the position counts, adding, removing or reordering handlers within one component hands their ids on. With **Delete** added above **Approve**, both capturing `id`, an **Approve** button in an old message now has the id of **Delete**.
+
+The [Handler Lock](./deploying#the-handler-lock) catches both before they ship, and prints the `named()` call that keeps the old buttons working. For messages meant to last, such as role menus or polls, give the handler a fixed id from the start:
 
 ```tsx twoslash
 import { Button, named, Row } from "composurejs"
