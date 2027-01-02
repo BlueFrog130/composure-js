@@ -8,7 +8,11 @@ export interface Ui {
   /** Runs `work` behind a spinner, ending it with `done(result)`, or with the error. */
   step<T>(message: string, work: () => Promise<T>, done: (result: T) => string): Promise<T>;
   note(body: string, title: string): void;
+  /** Something checked is as it should be. */
+  ok(message: string): void;
   warn(message: string): void;
+  /** Something is wrong; the run goes on. */
+  error(message: string): void;
   /** The run succeeded. */
   outro(message: string): void;
   /** The run failed or was cancelled. */
@@ -37,7 +41,9 @@ export function clackUi({ interactive }: { interactive: boolean }): Ui {
       }
     },
     note: (body, title) => note(body, title),
+    ok: (message) => log.success(message),
     warn: (message) => log.warn(message),
+    error: (message) => log.error(message),
     outro: (message) => outro(message),
     fail: (message) => cancel(message),
     confirm: interactive
@@ -67,7 +73,9 @@ export function recordingUi(answer?: boolean): Ui & { lines: string[] } {
       }
     },
     note: (body, title) => void lines.push(`note(${title}):\n${body}`),
+    ok: (message) => void lines.push(`ok: ${message}`),
     warn: (message) => void lines.push(`warn: ${message}`),
+    error: (message) => void lines.push(`error: ${message}`),
     outro: (message) => void lines.push(`outro: ${message}`),
     fail: (message) => void lines.push(`fail: ${message}`),
     confirm: answer === undefined ? undefined : async (message) => (lines.push(`confirm: ${message} ${answer ? "yes" : "no"}`), answer),
