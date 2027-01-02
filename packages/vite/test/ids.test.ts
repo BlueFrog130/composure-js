@@ -211,4 +211,19 @@ describe("generated ids never change", () => {
       ]),
     );
   });
+
+  test("functions on a component's own on* props, which shift none of the handlers above", () => {
+    const handlers = (props: string) =>
+      shipped(`${ui}
+        import { Confirm } from "./confirm"
+        import { refresh } from "./refresh"
+        export const V = ({ n, owner }) => {
+          const add = () => n
+          return <Row><Confirm ${props} /><Button onClick={() => n} /><Button onClick={add} /><Button onClick={() => owner} /></Row>
+        }`);
+    const others = handlers("");
+    expect(others).toHaveLength(3);
+    const all = handlers(`onConfirm={() => n} onCancel={() => owner} onDone={refresh} onAdd={add}`);
+    expect(all).toEqual([...others, "_SLEjyM0 src/views.tsx: V [n]", "_NrSfeuK src/views.tsx: V [owner]", "_SnpVNrY src/views.tsx: V []"]);
+  });
 });

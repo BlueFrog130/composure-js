@@ -45,7 +45,7 @@ Each click is a new HTTP request. It may reach a different isolate, or arrive af
 
 <CounterDemo />
 
-To do this, `@composurejs/vite` compiles every `onClick`, `onSelect` and `onSubmit` written as a function:
+To do this, `@composurejs/vite` compiles every `onClick`, `onSelect` and `onSubmit` written as a function (and [your components' own `on..` props](#where-a-handler-can-come-from)):
 
 1. It hoists the function to module scope under a stable **handler id**.
 2. It finds what the function reads from the functions around it. Here that's `owner`, `count` and the loop's `step`. A command handler's `c` counts too.
@@ -93,6 +93,34 @@ export const Menu = ({ page }: { page: number }) => (
   </Row>
 )
 ```
+
+A component can name its handler props itself. Any prop called `on` and a capital letter takes the same functions, which the component places on a tag or passes on:
+
+```tsx twoslash
+import { Button, type ClickHandler, Row, Text } from "composurejs"
+// ---cut---
+const Confirm = ({ question, onConfirm, onCancel }: { question: string; onConfirm: ClickHandler; onCancel: ClickHandler }) => (
+  <>
+    <Text>{question}</Text>
+    <Row>
+      <Button style="danger" onClick={onConfirm}>
+        Yes
+      </Button>
+      <Button onClick={onCancel}>No</Button>
+    </Row>
+  </>
+)
+
+export const DeleteRole = ({ id }: { id: string }) => (
+  <Confirm
+    question={`Delete <@&${id}>?`}
+    onConfirm={(c) => c.reply(`Deleted ${id}`)}
+    onCancel={() => <Text>Kept.</Text>}
+  />
+)
+```
+
+Such a prop still holds an ordinary function, so a component can also call one while it renders (`onItem(item)`), and then it may read anything. The rules for handlers apply only once it is placed on a button, select or modal. Pass it on as it is: `onClick={(c) => onConfirm(c)}` captures a function, which cannot travel in a `custom_id`.
 
 The handler is compiled where it is written (`<Primary onClick={..}>`), and `Primary` receives its reference. Taking it from `props` first works too: `const { onClick } = props`. A handler made by a call (`onClick={make(x)}`), a local that does not hold a function written there (`const go = make(x)`), and one declared with `let` cannot be hoisted and are compile errors. So is a hoisted handler that reads a function declared inside a function, including a local handler naming itself: declare that function inside the handler, or at module scope. One message cannot place the same handler with the same captures twice, since each `custom_id` must be unique.
 

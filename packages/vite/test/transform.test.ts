@@ -271,6 +271,38 @@ describe("transformHandlers", () => {
     expect(idsIn(out)).toHaveLength(1);
   });
 
+  test("a function on a component's own on* prop stays one, tagged as a handler; module-level ones are wrapped", () => {
+    const out = run(`import { Button } from "composurejs"
+      import { Confirm } from "./confirm"
+      import { refresh } from "./refs"
+      export const V = ({ n }) => <Confirm onConfirm={n > 1 ? (c) => c.reply(n) : refresh} onCancel={undefined} />`)!;
+    expect(out).toContain(
+      `onConfirm={n > 1 ? __composure_h0.local((c) => c.reply(n), () => [n]) : (typeof refresh === "function" ? __composure_h1.local((...args) => refresh(...args), () => []) : refresh)}`,
+    );
+    expect(out).toContain("onCancel={undefined}");
+    expect(out).toMatch(/const __composure_h0 = __composure_handler\("_[\w-]{7}", \["n"\], \(\{ n \}\) => \(\(c\) => c\.reply\(n\)\), "src\/counter\.tsx: V"\);/);
+  });
+
+  test("one that cannot be hoisted is no error: it is tagged with the reason", () => {
+    const out = run(`import { Table } from "./table"
+      export const V = ({ rows }) => { const cell = (row) => row.name; return <Table onRow={(row) => cell(row)} /> }`)!;
+    expect(out).toContain(
+      `onRow={__composure_unhoistable((row) => cell(row), "src/counter.tsx:2:102: The onRow handler reads cell, a function declared inside a function, but the handler is hoisted to module scope: declare cell inside the handler, or at module scope")}`,
+    );
+    expect(out).toContain(`import { __unhoistable as __composure_unhoistable } from "composurejs";`);
+    expect(idsIn(out)).toEqual([]);
+  });
+
+  test("other on* values, and another library's lowercase tags, are left alone", () => {
+    const code = `import { Form } from "./form"
+      export const V = ({ onDone, items }) => {
+        let later = () => 1
+        const made = make()
+        return <><Form onA={onDone} onB={make(1)} onC={later} onD={made} onE={items.onE} onF={unknown} once={() => 1} on={() => 2} /><input onInput={() => 3} /></>
+      }`;
+    expect(run(code)).toBeUndefined();
+  });
+
   test("leaves modules without handlers alone", () => {
     expect(run(`import { Button } from "composurejs"\nexport const V = () => <Button onClick={undefined} />`)).toBeUndefined();
     expect(run(`export const x = 1`)).toBeUndefined();

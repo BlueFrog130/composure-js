@@ -1,7 +1,7 @@
 // Inline Handlers (ADR 0015). @composurejs/vite hoists every `onClick` / `onSelect` / `onSubmit`
 // written as a function into a module-level `__handler(id, captures, make, where)` and rewrites its
-// site to `ref.bind([values])`; a local function an `on*` prop names is tagged where it is declared,
-// `ref.local(fn, () => [values])`, and its reference made when it renders. Registering happens when the module loads, so every handler a bot's
+// site to `ref.bind([values])`; a local function an `on*` prop names, or a function on a component's
+// own `on*` prop, stays one and is tagged, `ref.local(fn, () => [values])`: its reference is made when it renders. Registering happens when the module loads, so every handler a bot's
 // bundle contains is known before its first click. A `custom_id` is `id:capturedValue:..`.
 import type { APIInteractionDataResolved, APIMessageComponentInteraction, APIModalSubmitInteraction } from "discord-api-types/v10";
 import { decodeValue, encodeValue, FAIL, type Fail, joinFields, prefixOf, splitFields } from "./codec.ts";
@@ -64,7 +64,9 @@ export function __handler(id: string, captures: readonly string[], make: Handler
         const path = captures[i]!.replaceAll("?", "");
         const hint =
           typeof value === "function"
-            ? "define it at module scope, where the hoisted handler can reach it"
+            ? LOCAL in value
+              ? `pass it on as the prop itself (onClick={${path}}), since a handler cannot call another`
+              : "define it at module scope, where the hoisted handler can reach it"
             : `capture strings, numbers or booleans (like \`${path}.id\`), or load the rest from an id inside the handler`;
         throw new RenderError(`The handler in ${where} captures \`${path}\`, which is ${describe(value)}; ${hint}`);
       }
@@ -75,11 +77,21 @@ export function __handler(id: string, captures: readonly string[], make: Handler
   return {
     bind,
     /** Tags a local function (`const inc = (c) => ..`) as this handler; its Captures are read when it renders. */
-    local<F extends object>(fn: F, values: () => readonly unknown[]): F {
-      return Object.defineProperty(fn, LOCAL, { value: () => bind(values()), configurable: true });
-    },
+    local: <F extends object>(fn: F, values: () => readonly unknown[]): F => tag(fn, () => bind(values())),
   };
 }
+
+/**
+ * @internal The call @composurejs/vite writes for a function on a component's own `on*` prop that
+ * cannot be a handler (ADR 0036). It may never be one, so only placing it on a tag throws `why`.
+ */
+export function __unhoistable<F extends object>(fn: F, why: string): F {
+  return tag(fn, () => {
+    throw new RenderError(why);
+  });
+}
+
+const tag = <F extends object>(fn: F, value: () => HandlerRef): F => Object.defineProperty(fn, LOCAL, { value, configurable: true });
 
 /** The `custom_id` of a local function the build tagged as a handler; undefined for any other function. */
 export function localRef(fn: object): HandlerRef | undefined {

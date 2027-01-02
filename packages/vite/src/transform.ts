@@ -1,6 +1,7 @@
 // Inline Handler hoisting (composurejs ADR 0015). Every onClick / onSelect / onSubmit written as a
 // function, in any module, moves to module scope under a stable id, and its site becomes a
-// reference bound to the values the closure reads from the functions around it (captures.ts).
+// reference bound to the values the closure reads from the functions around it (captures.ts). On any
+// other on* prop a function stays one, tagged with its reference (ADR 0036).
 // Three steps: collect the sites, give them ids, emit the code.
 import { createHash } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
@@ -39,6 +40,8 @@ export interface TransformResult {
 }
 
 const HANDLER_ATTRS = new Set(["onClick", "onSelect", "onSubmit"]);
+/** Any other: a component's own, which it may pass on as a handler or call while it renders (ADR 0036). */
+const CALLBACK_ATTR = /^on[A-Z]/;
 /** Ids given with named(); generated ids start with `_`, so the two never collide. */
 const NAMED_ID = /^[A-Za-z0-9-][A-Za-z0-9_-]{0,31}$/;
 /** A generated id, which named() takes to keep a handler's id where it moved to. */
@@ -57,17 +60,30 @@ interface SiteBase {
   captures: Capture[];
 }
 
+/** A function that stays where it is, tagged with its reference. */
+type Local = {
+  kind: "local";
+  /** For a function declaration, its name, and the `tops` of its block, where it is tagged. Else it is tagged in place. */
+  declared?: { name: string; tops: number[] };
+};
+
 /** A handler in the module, by how it is written. */
 type Site = SiteBase &
   (
     | { kind: "inline" }
     /** `named("id", fn)`: the reference replaces the whole `call`. */
     | { kind: "named"; name: string; call: Node }
-    /** A module-level or imported name: wrapped when it holds a function, passed on when it already holds a reference. */
-    | { kind: "reference" }
-    /** A local declaration an `on*` prop names, tagged where it is declared: in place, or for a function declaration at the `tops` of its block. */
-    | { kind: "local"; name: string; tops?: number[] }
+    /**
+     * A module-level or imported name: wrapped when it holds a function, passed on when it already
+     * holds a reference. `callback`: wrapped in a function that can still be called.
+     */
+    | { kind: "reference"; callback?: true }
+    /** A local declaration an `on*` prop names, or a function on a component's own one. */
+    | Local
   );
+
+/** A function on a component's own prop that cannot be a handler, which only matters if it is used as one. */
+type Blocked = Local & { closure: Node; why: HandlerTransformError };
 
 /** The module's ESTree program; undefined when it does not parse (the real compiler reports it). */
 export function parseModule(code: string, id: string): Node | undefined {
@@ -116,11 +132,11 @@ export function transformHandlers(
   options: TransformOptions = {},
   parse: () => Node | undefined = () => parseModule(code, id),
 ): TransformResult | undefined {
-  if (!/\bon(?:Click|Select|Submit)\b|\bnamed\b/.test(code)) return undefined;
+  if (!/\bon[A-Z]|\bnamed\b/.test(code)) return undefined;
   const program = parse();
   if (!program) return undefined;
-  const sites = collectSites(program, code, options);
-  if (sites.length === 0) return undefined;
+  const { sites, blocked } = collectSites(program, code, options);
+  if (sites.length + blocked.length === 0) return undefined;
 
   const file = relativePath(id, options.root);
   const given = new Set(sites.flatMap((site) => (site.kind === "named" ? site.name : [])));
@@ -138,16 +154,24 @@ export function transformHandlers(
       at: `${file}:${line}:${column}`,
     };
   });
-  const output = emit(code, id, program, sites, handlers);
+  const output = emit(
+    code,
+    id,
+    program,
+    sites,
+    handlers,
+    blocked.map((site) => ({ ...site, why: errorAt(file, code, site.why) })),
+  );
   return { code: output.toString(), map: output.generateMap({ hires: true, includeContent: true }), handlers };
 }
 
 /** Every handler in the module, in source order, save those found `later`. */
-function collectSites(program: Node, code: string, { locked = () => undefined, isGlobal = isRuntimeGlobal }: TransformOptions): Site[] {
+function collectSites(program: Node, code: string, { locked = () => undefined, isGlobal = isRuntimeGlobal }: TransformOptions): { sites: Site[]; blocked: Blocked[] } {
   const isNamed = namedCalls(program);
   const names = moduleNames(program);
   const isKnown = (name: string) => names.has(name) || isGlobal(name);
   const sites: Site[] = [];
+  const blocked: Blocked[] = [];
   const ordinals = new Map<string, number>();
   const position = (series: string) => {
     const ordinal = ordinals.get(series) ?? 0;
@@ -174,20 +198,25 @@ function collectSites(program: Node, code: string, { locked = () => undefined, i
     if (declared.kind !== "const" && declared.kind !== "function") {
       throw new HandlerTransformError(`${attr}={${leaf.name}}: ${leaf.name} is declared with ${declared.kind}; declare the handler with const`, leaf.start);
     }
-    if (!fn || tagged.has(fn)) return;
+    if (fn) tagLocal(declared, fn, leaf.name, scopes, at);
+  };
+
+  const tagLocal = ({ kind }: Declared, fn: Node, name: string, scopes: Scope[], at: number) => {
+    if (tagged.has(fn)) return;
+    const scope = scopes[at]!;
+    const captures = captureLocals(fn, scopes.slice(0, at + 1), { what: name, self: name, isKnown });
     tagged.add(fn);
     const base = ownerOf(scope.parents!);
-    const owner = base === "(module)" ? leaf.name : `${base}.${leaf.name}`;
+    const owner = base === "(module)" ? name : `${base}.${name}`;
     sites.push({
       kind: "local",
       closure: fn,
-      name: leaf.name,
-      ...(declared.kind === "function" && { tops: scope.tops! }),
+      ...(kind === "function" && { declared: { name, tops: scope.tops! } }),
       owner,
       // A local counts apart from the handlers in its body, which share its owner.
       ...position(`${owner}|local`),
       attr: "local",
-      captures: captureLocals(fn, scopes.slice(0, at + 1), { what: leaf.name, self: leaf.name, isKnown }),
+      captures,
     });
   };
 
@@ -217,11 +246,51 @@ function collectSites(program: Node, code: string, { locked = () => undefined, i
     }
   };
 
+  /**
+   * A function on a component's own `on*` prop. Whether it is a handler shows when it is placed on a
+   * tag, so nothing here is an error: one that cannot be hoisted is tagged with the reason.
+   */
+  const callback = (leaf: Node, attr: string, owner: string, scopes: Scope[]) => {
+    const orBlocked = (fn: Node, local: Omit<Local, "kind">, add: () => void) => {
+      try {
+        add();
+      } catch (error) {
+        if (!(error instanceof HandlerTransformError)) throw error;
+        if (!tagged.has(fn)) blocked.push({ kind: "local", closure: fn, ...local, why: error });
+        tagged.add(fn);
+      }
+    };
+    // Counted apart, so adding one shifts no handler that is there.
+    const counted = () => position(`${owner}|callback`);
+    if (isFunction(leaf)) {
+      orBlocked(leaf, {}, () => {
+        const captures = captureLocals(leaf, scopes, { what: attr, isKnown });
+        sites.push({ kind: "local", closure: leaf, owner, ...counted(), attr, captures });
+      });
+    } else if (leaf.type === "Identifier") {
+      const at = findScope(scopes, leaf.name);
+      if (at < 0) {
+        if (names.has(leaf.name)) sites.push({ kind: "reference", callback: true, closure: leaf, owner, ...counted(), attr, captures: [] });
+        return;
+      }
+      const declared = scopes[at]!.declared?.get(leaf.name);
+      const fn = declared && declaredFunction(declared);
+      if (!fn || (declared.kind !== "const" && declared.kind !== "function")) return;
+      const local = declared.kind === "function" ? { declared: { name: leaf.name, tops: scopes[at]!.tops! } } : {};
+      orBlocked(fn, local, () => tagLocal(declared, fn, leaf.name, scopes, at));
+    }
+  };
+
   walk(program, {
     enter(node, parents, scopes) {
-      if (node.type === "JSXAttribute" && node.name.type === "JSXIdentifier" && HANDLER_ATTRS.has(node.name.name) && node.value?.type === "JSXExpressionContainer") {
+      if (node.type === "JSXAttribute" && node.name.type === "JSXIdentifier" && node.value?.type === "JSXExpressionContainer") {
+        const attr: string = node.name.name;
         const owner = ownerOf(parents);
-        for (const leaf of handlerLeaves(node.value.expression)) prop(leaf, node.name.name, owner, scopes);
+        if (HANDLER_ATTRS.has(attr)) for (const leaf of handlerLeaves(node.value.expression)) prop(leaf, attr, owner, scopes);
+        // `<input onInput>` is another library's: composurejs has no lowercase tags.
+        else if (CALLBACK_ATTR.test(attr) && !isIntrinsic(parents.at(-1)!)) {
+          for (const leaf of handlerLeaves(node.value.expression)) later.push(() => callback(leaf, attr, owner, scopes));
+        }
       } else if (isNamed(node)) {
         const { name, fn } = namedArguments(node);
         if (sites.some((s) => s.kind === "named" && s.name === name)) throw new HandlerTransformError(`named("${name}") is used twice in this module`, node.start);
@@ -233,8 +302,10 @@ function collectSites(program: Node, code: string, { locked = () => undefined, i
     },
   });
   for (const add of later) add();
-  return sites;
+  return { sites, blocked };
 }
+
+const isIntrinsic = ({ name }: Node) => name.type === "JSXNamespacedName" || (name.type === "JSXIdentifier" && /^[a-z]/.test(name.name));
 
 /**
  * `const { onClick } = props`, `const go = props.onClick`: a handler prop by another name, which
@@ -323,43 +394,57 @@ function generatedId(file: string, { owner, ordinal, attr, captures }: Site, giv
  * the module rather than copied text, so that all of it, hoisted or in place, keeps its position in
  * the source map: an error in a handler points at where it was written.
  */
-function emit(code: string, id: string, program: Node, sites: Site[], handlers: ShippedHandler[]): Bundle {
+function emit(code: string, id: string, program: Node, sites: Site[], handlers: ShippedHandler[], blocked: (Local & { closure: Node; why: string })[]): Bundle {
   const s = new MagicString(code);
-  // Innermost first, so a handler that returns markup with handlers carries them rewritten. A local
-  // stays where it is declared, tagged with its reference; its Captures are read when it renders.
-  const replaced = (site: Site) => (site.kind === "named" ? site.call : site.closure);
-  const order = sites.map((_, i) => i).sort((a, b) => replaced(sites[b]!).start - replaced(sites[a]!).start);
   const hoisted: MagicString[] = [];
-  for (const i of order) {
-    const site = sites[i]!;
-    const { id, where } = handlers[i]!;
+  const edits = blocked.map((site) => ({ at: site.closure.start, apply: () => tag(s, site, "__composure_unhoistable", JSON.stringify(site.why)) }));
+  sites.forEach((site, i) => {
+    const { start, end } = site.kind === "named" ? site.call : site.closure;
     const ref = `__composure_h${i}`;
     const values = `[${site.captures.map((c) => c.value).join(", ")}]`;
-    const roots = [...new Set(site.captures.map(({ path }) => path.split(".")[0]!))];
-    // With its `?.`, so a click does not find a `user` where there was none.
-    const captures = site.captures.map(({ path, value }) => (value === "undefined" ? path : value));
-    hoisted[i] = s
-      .snip(site.closure.start, site.closure.end)
-      .prepend(`const ${ref} = __composure_handler(${JSON.stringify(id)}, ${JSON.stringify(captures)}, (${roots.length > 0 ? `{ ${roots.join(", ")} }` : ""}) => (`)
-      .append(`), ${JSON.stringify(where)});\n`);
-
-    const { start, end } = replaced(site);
-    if (site.kind === "local") {
-      if (site.tops) for (const at of site.tops) s.appendLeft(at, ` ${ref}.local(${site.name}, () => ${values});`);
-      else s.prependRight(start, `${ref}.local(`).appendLeft(end, `, () => ${values})`);
-    } else if (site.kind === "reference") s.prependRight(start, `(typeof ${site.closure.name} === "function" ? ${ref}.bind(${values}) : `).appendLeft(end, ")");
-    else s.overwrite(start, end, `${ref}.bind(${values})`);
-  }
+    const bound = `${ref}.bind(${values})`;
+    const apply = () => {
+      hoisted[i] = hoist(s, site, handlers[i]!, ref);
+      if (site.kind === "local") tag(s, site, `${ref}.local`, `() => ${values}`);
+      else if (site.kind === "reference") {
+        const name: string = site.closure.name;
+        const wrapped = site.callback ? `${ref}.local((...args) => ${name}(...args), () => [])` : bound;
+        s.prependRight(start, `(typeof ${name} === "function" ? ${wrapped} : `).appendLeft(end, ")");
+      } else s.overwrite(start, end, bound);
+    };
+    edits.push({ at: start, apply });
+  });
+  // Innermost first, so a handler that returns markup with handlers carries them rewritten.
+  for (const { apply } of edits.sort((a, b) => b.at - a.at)) apply();
 
   const output = new Bundle({ separator: "" });
   const add = (content: MagicString) => output.addSource({ filename: id, content });
   const split = (program.body as Node[]).findLast((n) => n.type === "ImportDeclaration")?.end ?? 0;
-  const header = `\nimport { __handler as __composure_handler } from "composurejs";\n`;
+  const imports = [hoisted.length > 0 && "__handler as __composure_handler", blocked.length > 0 && "__unhoistable as __composure_unhoistable"].filter(Boolean);
+  const header = `\nimport { ${imports.join(", ")} } from "composurejs";\n`;
   if (split > 0) add(s.snip(0, split).append(header));
   else output.prepend(header);
   hoisted.forEach(add);
   add(split > 0 ? s.snip(split, code.length) : s);
   return output;
+}
+
+/** The module-level `__handler(..)` of a site, around its code as it is in `s` now. */
+function hoist(s: MagicString, { closure, captures }: Site, { id, where }: ShippedHandler, ref: string): MagicString {
+  const roots = [...new Set(captures.map(({ path }) => path.split(".")[0]!))];
+  // With its `?.`, so a click does not find a `user` where there was none.
+  const paths = captures.map(({ path, value }) => (value === "undefined" ? path : value));
+  const params = roots.length > 0 ? `{ ${roots.join(", ")} }` : "";
+  return s
+    .snip(closure.start, closure.end)
+    .prepend(`const ${ref} = __composure_handler(${JSON.stringify(id)}, ${JSON.stringify(paths)}, (${params}) => (`)
+    .append(`), ${JSON.stringify(where)});\n`);
+}
+
+/** Calls `fn(theFunction, arg)`, which returns it, on a function that stays: around it, or for a declaration at the top of its block. */
+function tag(s: MagicString, { closure, declared }: Local & { closure: Node }, fn: string, arg: string): void {
+  if (declared) for (const at of declared.tops) s.appendLeft(at, ` ${fn}(${declared.name}, ${arg});`);
+  else s.prependRight(closure.start, `${fn}(`).appendLeft(closure.end, `, ${arg})`);
 }
 
 /**
@@ -383,6 +468,12 @@ function ownerOf(parents: Node[]): string {
     else if (p.type === "ExportDefaultDeclaration") names.push("default");
   }
   return names.join(".") || "(module)";
+}
+
+/** An error's message after the place it is about, as `file:line:column`. */
+function errorAt(file: string, code: string, { pos, message }: HandlerTransformError): string {
+  const { line, column } = lineColumn(code, pos);
+  return `${file}:${line}:${column}: ${message}`;
 }
 
 /** Line and column from 1, as editors and terminals count. */

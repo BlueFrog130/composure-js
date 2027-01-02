@@ -262,7 +262,7 @@ describe("diffLock", () => {
 
 describe("fingerprints", () => {
   const hash = (handler: string) =>
-    transformHandlers(`import { Button } from "composurejs"\nexport const V = ({ n }) => <Button onClick={${handler}} />`, "/b/a.tsx")!.handlers[0]!.hash;
+    transformHandlers(`import { Button } from "composurejs"\nexport const V = ({ n }) => <Button onClick={${handler}} />`, "/b/a.tsx", { isGlobal: () => true })!.handlers[0]!.hash;
 
   test.each([
     ["whitespace, semicolons, parentheses", `(c) => { const x = "a"; return c.reply(x + (n * 2)); }`, `(c)=>{\n const x="a"\n return (c.reply(x + n * 2))\n}`],
