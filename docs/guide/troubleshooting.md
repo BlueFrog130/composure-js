@@ -63,7 +63,7 @@ Set `DISCORD_TOKEN`, or pass `credentials: { publicKey, token }` to the App.
 
 ### `RateLimitedError`
 
-Short waits are handled. `RateLimitedError` means Discord asked for longer than 2 seconds: slow down, or do the work in deferred or background work.
+Short waits are handled. `RateLimitedError` means the rate limit ends more than 2 seconds from now: slow down, or do the work deferred or in the background and raise `maxRateLimitWait` on the App.
 
 ## The Dev Loop
 

@@ -27,7 +27,7 @@ export interface AppOptions<E extends Env> {
   maxSignatureAge?: number;
   /** Sends REST requests (ADR 0006). Default `fetch`; tests inject a MockTransport. */
   transport?: Transport;
-  /** Longest 429 wait at runtime, in ms, before throwing. Default 2000. */
+  /** Longest wait for one rate limit window to end, in ms, before a REST request throws `RateLimitedError`. Default 2000. */
   maxRateLimitWait?: number;
   /** Longest wait for one REST response, in ms. Default 10000. */
   requestTimeout?: number;
