@@ -134,14 +134,14 @@ class Walk {
   /** A media URL; Uploads are attached and referenced as `attachment://<name>`. */
   media(src: unknown, owner: string): string {
     if (isUpload(src)) {
-      if (!UPLOAD_NAME.test(src.name)) throw new RenderError(`Upload name "${src.name}" in ${tag(owner)} may only use letters, digits, "_", "-" and "."`);
+      check(UPLOAD_NAME.test(src.name), `Upload name "${src.name}" in ${tag(owner)} may only use letters, digits, "_", "-" and "."`);
       const existing = this.files.get(src.name);
-      if (existing && existing !== src) throw new RenderError(`Two different Uploads are named "${src.name}"`);
+      check(!existing || existing === src, `Two different Uploads are named "${src.name}"`);
       checkText(owner, "Upload description", src.description, LIMITS.mediaDescription);
       this.files.set(src.name, src);
       return `attachment://${src.name}`;
     }
-    if (typeof src !== "string" || src === "") throw new RenderError(`${tag(owner)} needs a src`);
+    check(typeof src === "string" && src !== "", `${tag(owner)} needs a src`);
     checkUrl(owner, "src", src, LIMITS.mediaUrl);
     return src;
   }
@@ -164,10 +164,10 @@ export async function render(view: Child, options: RenderOptions = {}): Promise<
   const message = typeof only === "object" && only.tag === "Message" ? only : undefined;
   const children = message ? await childrenOf(message) : roots;
   const components = (await renderBlocks(children, undefined, walk)) as unknown as APIMessageTopLevelComponent[];
-  if (components.length === 0) throw new RenderError("The View renders no components");
-  if (walk.components > LIMITS.components) throw new RenderError(`A message can hold at most ${LIMITS.components} components, this View has ${walk.components}`);
+  check(components.length > 0, "The View renders no components");
+  check(walk.components <= LIMITS.components, `A message can hold at most ${LIMITS.components} components, this View has ${walk.components}`);
   walk.checkTextLength();
-  if (walk.files.size > LIMITS.files) throw new RenderError(`A message can carry at most ${LIMITS.files} files, this View has ${walk.files.size}`);
+  check(walk.files.size <= LIMITS.files, `A message can carry at most ${LIMITS.files} files, this View has ${walk.files.size}`);
 
   const props = (message?.props ?? {}) as { ephemeral?: boolean; suppressNotifications?: boolean; allowedMentions?: AllowedMentions };
   let flags: number = MessageFlags.IsComponentsV2;
@@ -181,7 +181,7 @@ export async function render(view: Child, options: RenderOptions = {}): Promise<
 /** Renders a View that must be a message. */
 export async function renderMessage(view: Child, options: RenderOptions = {}): Promise<RenderedMessage> {
   const rendered = await render(view, options);
-  if (rendered.kind !== "message") throw new RenderError("A <Modal> cannot be sent as a message");
+  check(rendered.kind === "message", "A <Modal> cannot be sent as a message");
   return rendered;
 }
 
@@ -212,7 +212,7 @@ function misplaced(child: Flat, parent: string | undefined): RenderError {
   return new RenderError(`${what} cannot go ${parent ? `inside ${tag(parent)}` : "at the top of a message"}`);
 }
 
-function check(ok: boolean, message: string): void {
+function check(ok: boolean, message: string): asserts ok {
   if (!ok) throw new RenderError(message);
 }
 
@@ -259,13 +259,16 @@ function sent({ tag: owner, props }: ElementNode): Json {
   return out;
 }
 
-/** Joins text children (strings and `<br />`), rejecting any other tag. */
+/** The text a child is (a string or `<br />`); undefined for any other tag. */
+const textIn = (child: Flat | undefined): string | undefined => (typeof child === "string" ? child : child?.tag === "br" ? "\n" : undefined);
+
+/** Joins text children, rejecting any other tag. */
 async function textOf(node: ElementNode): Promise<string> {
   let out = "";
   for (const child of await childrenOf(node)) {
-    if (typeof child === "string") out += child;
-    else if (child.tag === "br") out += "\n";
-    else throw misplaced(child, node.tag);
+    const text = textIn(child);
+    if (text === undefined) throw misplaced(child, node.tag);
+    out += text;
   }
   return out;
 }
@@ -273,15 +276,17 @@ async function textOf(node: ElementNode): Promise<string> {
 /** Renders children in order; bare text and `<br />` between tags join into one Text Display. */
 async function renderChildren(children: readonly Flat[], walk: Walk, one: (node: ElementNode) => Json | Promise<Json>): Promise<Json[]> {
   const out: Json[] = [];
-  let text = "";
+  let joined = "";
+  // The undefined at the end renders the text after the last tag.
   for (const child of [...children, undefined]) {
-    if (typeof child === "string") text += child;
-    else if (child?.tag === "br") text += "\n";
-    else {
-      if (text.trim() !== "") out.push(await renderText(createNode("Text", { content: text }), walk));
-      text = "";
-      if (child) out.push(await one(child));
+    const text = textIn(child);
+    if (text !== undefined) {
+      joined += text;
+      continue;
     }
+    if (joined.trim() !== "") out.push(await renderText(createNode("Text", { content: joined }), walk));
+    joined = "";
+    if (child) out.push(await one(child as ElementNode));
   }
   return out;
 }
@@ -335,7 +340,7 @@ async function renderSection(node: ElementNode, walk: Walk): Promise<Json> {
   const section = walk.add(node);
   const components = (section.components = await renderChildren(await childrenOf(node), walk, (child) => {
     if (child.tag === "Text") return renderText(child, walk);
-    if (ACCESSORY.includes(child.tag)) throw new RenderError(`${tag(child.tag)} goes in <Section accessory={..}>, not inside <Section>`);
+    check(!ACCESSORY.includes(child.tag), `${tag(child.tag)} goes in <Section accessory={..}>, not inside <Section>`);
     throw misplaced(child, node.tag);
   }));
   checkCount(node.tag, "blocks of text", components.length, LIMITS.sectionTexts);
@@ -528,7 +533,7 @@ async function renderModal(node: ElementNode, route: string | undefined): Promis
     if (child.tag === "Text") return renderText(child, walk);
     check(child.tag !== "Label" || !form, "<Label> cannot go next to <Modal form={..}>: add it to the Form as a Field");
     if (child.tag === "Label") return renderLabel(child, walk);
-    if (INPUTS.includes(child.tag)) throw new RenderError(`${tag(child.tag)} goes inside a <Label> in a <Modal>`);
+    check(!INPUTS.includes(child.tag), `${tag(child.tag)} goes inside a <Label> in a <Modal>`);
     throw misplaced(child, node.tag);
   });
   if (form) {
@@ -595,7 +600,7 @@ function handlerId(node: ElementNode, prop: string, walk: Walk): unknown {
     handler = localRef(handler);
     if (handler === undefined) throw uncompiledHandler(`<${node.tag} ${prop}>`);
   }
-  if (customId !== undefined && handler !== undefined) throw new RenderError(`${tag(node.tag)} takes customId or ${prop}, not both`);
+  check(customId === undefined || handler === undefined, `${tag(node.tag)} takes customId or ${prop}, not both`);
   if (typeof handler === "string") return withRoute(handler, walk.route);
   check(customId !== undefined, `${tag(node.tag)} has no action: give it ${prop}${node.tag === "Button" ? ", url, skuId" : ""} or customId`);
   return customId;
