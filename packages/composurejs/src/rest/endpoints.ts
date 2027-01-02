@@ -1,6 +1,7 @@
 // The Endpoints (ADR 0006), by Discord's resources. Plain functions taking the client first, so a bundle keeps only those it calls. Their
 // routes are in routes.ts.
 import type { Upload } from "../components.ts";
+import { withMentions } from "../response.ts";
 import { type MessageInput, toMessageBody } from "./message.ts";
 import type { Query, RequestBody, ResponseBody, RestClient } from "./client.ts";
 import * as ROUTES from "./routes.ts";
@@ -47,7 +48,7 @@ async function renderWith(
 ): Promise<{ body: Record<string, unknown>; files: readonly Upload[] }> {
   const { json, files } = await toMessageBody(message, { route: rest.route });
   const flags = ((json.flags as number | undefined) ?? 0) | (fields.flags ?? 0);
-  return { body: { ...json, ...fields, ...(flags !== 0 && { flags }) }, files };
+  return { body: withMentions({ ...json, ...fields, ...(flags !== 0 && { flags }) }, rest.allowedMentions), files };
 }
 
 // ---- Channels ------------------------------------------------------------------------------
@@ -104,7 +105,7 @@ export const createThread = (rest: RestClient, channelId: string, body: ThreadBo
 /** Posts in a forum or media channel: a thread with its first message. */
 export async function createForumPost(rest: RestClient, channelId: string, { message, ...thread }: ForumPost, audit: Audit = {}): Res<"createThread"> {
   const { json, files } = await toMessageBody(message, { route: rest.route });
-  return rest.request(ROUTES.createThread, { params: { channel_id: channelId }, body: { ...thread, message: json }, files, ...audit });
+  return rest.request(ROUTES.createThread, { params: { channel_id: channelId }, body: { ...thread, message: withMentions(json, rest.allowedMentions) }, files, ...audit });
 }
 
 /** Starts a thread from a message, which gives the thread its id. */

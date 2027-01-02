@@ -42,7 +42,7 @@ interface Base {
 // ---- Message root --------------------------------------------------------------------------
 
 export interface AllowedMentions {
-  /** Kinds of mention parsed from the text. Default `[]`: only `users` and `roles` listed here ping. Without `allowedMentions`, Discord parses all. */
+  /** Kinds of mention parsed from the text. Default `[]`: only `users` and `roles` listed here ping. */
   parse?: ("users" | "roles" | "everyone")[];
   /** Users that may be pinged (max 100); not with `parse: ["users"]`. */
   users?: string[];
@@ -55,7 +55,7 @@ export interface AllowedMentions {
 export interface MessageProps {
   /** Only the invoking user sees it. Decided on the first answer; edits cannot change it. */
   ephemeral?: boolean;
-  /** Who the message may ping; `{ parse: [] }` pings nobody. */
+  /** Who the message may ping; `{ parse: [] }` pings nobody. Default: the App's `allowedMentions`, which are users only. */
   allowedMentions?: AllowedMentions;
   /** Sends without a push or desktop notification. */
   suppressNotifications?: boolean;

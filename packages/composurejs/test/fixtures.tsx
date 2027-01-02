@@ -164,7 +164,9 @@ const MODS = { id: "200000000000000001", name: "mods", color: 0, hoist: false, p
 
 const EPHEMERAL = 1 << 6;
 const V2 = 1 << 15;
-const message = (content: string, flags?: number) => ({ type: 4, data: { content, ...(flags !== undefined && { flags }) } });
+/** What a message that does not say may ping (ADR 0042). */
+const USERS_ONLY = { allowed_mentions: { parse: ["users"] } };
+const message = (content: string, flags?: number) => ({ type: 4, data: { content, ...(flags !== undefined && { flags }), ...USERS_ONLY } });
 
 export type Signing = "valid" | "tampered" | "missing" | "stale";
 
@@ -193,6 +195,7 @@ export const cases: Case[] = [
     response: {
       type: 4,
       data: {
+        ...USERS_ONLY,
         flags: V2,
         components: [
           {
@@ -408,7 +411,7 @@ export const cases: Case[] = [
       message: { id: "500000000000000001", channel_id: CHANNEL, type: 0, content: "", components: [], flags: V2 },
     }),
     status: 200,
-    response: { type: 7, data: { flags: V2, components: [{ type: 1, components: [{ type: 2, style: 2, custom_id: "counter-inc:n2", label: "Count 2" }] }] } },
+    response: { type: 7, data: { ...USERS_ONLY, flags: V2, components: [{ type: 1, components: [{ type: 2, style: 2, custom_id: "counter-inc:n2", label: "Count 2" }] }] } },
   },
   {
     // 71ux6 is /ping's Owning Route key; were the hash to change, buttons already sent would break.
@@ -422,7 +425,7 @@ export const cases: Case[] = [
       message: { id: "500000000000000001", channel_id: CHANNEL, type: 0, content: "", components: [], flags: V2 },
     }),
     status: 200,
-    response: { type: 7, data: { flags: V2, components: [{ type: 1, components: [{ type: 2, style: 2, custom_id: "counter-inc~71ux6:n2", label: "Count 2" }] }] } },
+    response: { type: 7, data: { ...USERS_ONLY, flags: V2, components: [{ type: 1, components: [{ type: 2, style: 2, custom_id: "counter-inc~71ux6:n2", label: "Count 2" }] }] } },
   },
   {
     name: "click whose Owning Route is gone goes to the Fallback",

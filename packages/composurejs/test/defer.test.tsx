@@ -27,14 +27,14 @@ describe("c.defer", () => {
     expect((await answer(app, chatInput("a"))).body).toEqual({ type: 5, data: { flags: 64 } });
     const b = await answer(app, chatInput("b"));
     expect(b.body).toEqual({ type: 5, data: { flags: 64 } });
-    expect((await b.settle())[0]?.json).toEqual({ content: "y" });
+    expect((await b.settle())[0]?.json).toEqual({ content: "y", allowed_mentions: { parse: ["users"] } });
   });
 
   test("returning Ephemeral from work deferred publicly is an error, shown in the edit", async () => {
     const { logger, entries } = recordingLogger();
     const app = new App({ logger }).command(command({ name: "x", description: "X", handler: (c) => c.defer(() => c.ephemeral("secret")) }));
     const [edit] = await (await answer(app, chatInput("x"))).settle();
-    expect(edit!.json).toEqual({ content: "Something went wrong." });
+    expect(edit!.json).toEqual({ content: "Something went wrong.", allowed_mentions: { parse: ["users"] } });
     expect((entries.find((e) => e.level === "error")?.error as Error).message).toMatch(/Ephemerality is decided when deferring/);
   });
 
@@ -167,7 +167,7 @@ describe("Auto Defer", () => {
     const a = await answer(app, chatInput("a"));
     expect(a.body).toEqual({ type: 5 });
     const [remove, followup] = await a.settle();
-    expect([remove?.method, followup?.method, followup?.json]).toEqual(["DELETE", "POST", { content: "psst", flags: 64 }]);
+    expect([remove?.method, followup?.method, followup?.json]).toEqual(["DELETE", "POST", { content: "psst", flags: 64, allowed_mentions: { parse: ["users"] } }]);
     expect(entries.some((e) => e.level === "warn" && /autoDefer: "ephemeral"/.test(e.msg))).toBe(true);
 
     const b = await answer(app, chatInput("b"));
@@ -209,7 +209,7 @@ describe("Auto Defer", () => {
     );
     const res = await answer(app, chatInput("boom"));
     const [remove, followup] = await res.settle();
-    expect([remove?.method, followup?.json]).toEqual(["DELETE", { content: "Nope", flags: 64 }]);
+    expect([remove?.method, followup?.json]).toEqual(["DELETE", { content: "Nope", flags: 64, allowed_mentions: { parse: ["users"] } }]);
   });
 
   test("c.defer after the threshold still runs its work; autoDefer: false turns it off", async () => {
@@ -232,7 +232,7 @@ describe("Auto Defer", () => {
     expect(res.status).toBe(202);
     expect(transport.requests.map((r) => [r.method, r.json])).toEqual([
       ["POST", { type: 5 }],
-      ["PATCH", { content: "done" }],
+      ["PATCH", { content: "done", allowed_mentions: { parse: ["users"] } }],
     ]);
   });
 });

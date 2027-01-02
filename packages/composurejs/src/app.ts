@@ -1,11 +1,13 @@
 import type { RESTPostAPIApplicationCommandsJSONBody } from "discord-api-types/v10";
 import type { AnyCommand } from "./command.ts";
+import type { AllowedMentions } from "./components.ts";
 import type { Context } from "./context.ts";
 import { type Credentials, credentialsFromEnv } from "./credentials.ts";
 import { routeKey } from "./codec.ts";
 import { raceTimer, TIMED_OUT } from "./defer.ts";
 import { AppConfigError } from "./errors.ts";
 import type { EventHandler } from "./events.ts";
+import { allowedMentions } from "./jsx/render.ts";
 import { createLogger, defaultLogger, type Logger, type LoggerOptions, serializeError } from "./log.ts";
 import type { Middleware } from "./middleware.ts";
 import { handleInteraction, serverError } from "./pipeline.ts";
@@ -37,6 +39,12 @@ export interface AppOptions<E extends Env> {
   loadTimeout?: number;
   /** Longest wait for one REST response, in ms. Default 10000. */
   requestTimeout?: number;
+  /**
+   * Who the bot's messages may ping: responses, follow-ups and what `c.bot` sends. Default
+   * `{ parse: ["users"] }`: never roles or everyone, whatever text a message repeats. A message
+   * overrides it: `<Message allowedMentions={..}>`, or `allowed_mentions` beside a REST message.
+   */
+  allowedMentions?: AllowedMentions;
   /** Path Webhook Events arrive at. Default `/events`. */
   eventsPath?: string;
   /**
@@ -80,6 +88,7 @@ export interface Built<E extends Env = RegisteredEnv> {
   transport: Transport;
   maxRateLimitWait: number;
   requestTimeout: number;
+  allowedMentions: AllowedMentions | undefined;
   events: EventHandler<E> | undefined;
   eventsPath: string;
   /** Auto Defer's threshold in ms, or undefined when off. */
@@ -251,6 +260,7 @@ export class App<E extends Env = RegisteredEnv> {
       transport: this.#options.transport ?? fetchTransport,
       maxRateLimitWait: this.#options.maxRateLimitWait ?? 2000,
       requestTimeout: this.#options.requestTimeout ?? 10_000,
+      allowedMentions: checkMentions(this.#options.allowedMentions),
       events: undefined,
       eventsPath: this.#options.eventsPath ?? "/events",
       autoDeferAfter: this.#options.autoDefer === false ? undefined : (this.#options.autoDefer?.after ?? 2000),
@@ -301,6 +311,15 @@ export class App<E extends Env = RegisteredEnv> {
     this.#built = { at: generation, built };
     return built;
   }
+}
+
+function checkMentions(mentions: AllowedMentions | undefined): AllowedMentions | undefined {
+  try {
+    if (mentions) allowedMentions(mentions);
+  } catch (error) {
+    throw new AppConfigError(`new App({ allowedMentions }): ${(error as Error).message}`);
+  }
+  return mentions;
 }
 
 function describe(command: AnyCommand<any>): string {

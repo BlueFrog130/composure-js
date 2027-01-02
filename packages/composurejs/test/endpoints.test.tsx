@@ -72,8 +72,8 @@ test("fields beside a message: a webhook's name, flags added to the View's own",
     json: { username: "Releases", avatar_url: "https://example.com/a.png", components: [{ type: 10 }] },
   });
   expect(transport.requests.slice(1).map((r) => r.json)).toEqual([
-    { flags: V2 | (1 << 12), components: [{ type: 10, content: "quiet" }] },
-    { content: "text", flags: 1 << 12 },
+    { flags: V2 | (1 << 12), components: [{ type: 10, content: "quiet" }], allowed_mentions: { parse: ["users"] } },
+    { content: "text", flags: 1 << 12, allowed_mentions: { parse: ["users"] } },
     { content: "x", allowed_mentions: { parse: [] } },
   ]);
 });

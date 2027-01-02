@@ -296,7 +296,7 @@ describe("text and Components V2", () => {
 
   test("a fresh loading reply takes text as content", async () => {
     const res = await answer(new App().command(command({ name: "x", description: "X", handler: (c) => c.defer(() => "hi") })), chatInput("x"));
-    expect((await res.settle())[0]?.json).toEqual({ content: "hi" });
+    expect((await res.settle())[0]?.json).toEqual({ content: "hi", allowed_mentions: { parse: ["users"] } });
   });
 });
 

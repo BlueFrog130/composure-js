@@ -190,7 +190,7 @@ describe("credentials and Bot Data", () => {
     expect(entries[0]?.msg).toMatch(/Loading Credentials failed/);
     for (let i = 0; i < 2; i++) {
       const res = await app.fetch(await key.request(body), env);
-      expect(await res.json()).toEqual({ type: 4, data: { content: "hello" } });
+      expect(await res.json()).toEqual({ type: 4, data: { content: "hello", allowed_mentions: { parse: ["users"] } } });
     }
     expect(credentials).toHaveBeenCalledTimes(2);
     expect(data).toHaveBeenCalledTimes(1);

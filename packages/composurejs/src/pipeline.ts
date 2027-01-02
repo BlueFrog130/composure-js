@@ -9,7 +9,7 @@ import { dispatch, NO_CHOICES } from "./dispatch.ts";
 import { defaultError, renderError } from "./error-renderer.ts";
 import { decodeEvent, EventContext } from "./events.ts";
 import { type Logger, serializeError, withFields } from "./log.ts";
-import { type Answer, applied, dataOf, deferralResponse, sourceMessage, toAnswer } from "./response.ts";
+import { type Answer, applied, dataOf, deferralResponse, respond, sourceMessage, toAnswer } from "./response.ts";
 import type { RestOptions } from "./rest/client.ts";
 import { InteractionClient } from "./rest/interaction.ts";
 import type { Transport } from "./transport.ts";
@@ -66,7 +66,8 @@ export async function handleInteraction<E extends Env>(app: App<E>, request: Req
   const overdue = auto && first === TIMED_OUT ? auto.deferral : undefined;
   if (overdue) log.debug({ msg: "Auto Defer", kind: overdue.kind });
   // The handler may still be running: its answer is then delivered once it has one (ADR 0027).
-  const answer: Answer = overdue ? { response: deferralResponse(overdue), files: [] } : (first as Answered<E>).answer;
+  const ready: Answer = overdue ? { response: deferralResponse(overdue), files: [] } : (first as Answered<E>).answer;
+  const answer = { ...ready, response: respond(ready.response, built.allowedMentions) };
   const deferral = overdue ?? answer.deferred;
   noteAnswer(client, interaction, answer);
 
@@ -92,7 +93,13 @@ function noteAnswer(client: InteractionClient, interaction: Interaction, answer:
 }
 
 function restOptions<E extends Env>(built: Built<E>, options: HandleOptions<E>, logger: Logger): RestOptions {
-  return { transport: options.transport ?? built.transport, logger, maxRateLimitWait: built.maxRateLimitWait, timeout: built.requestTimeout };
+  return {
+    transport: options.transport ?? built.transport,
+    logger,
+    maxRateLimitWait: built.maxRateLimitWait,
+    timeout: built.requestTimeout,
+    allowedMentions: built.allowedMentions,
+  };
 }
 
 /**

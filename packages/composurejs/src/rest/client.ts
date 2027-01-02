@@ -1,7 +1,7 @@
 // REST over an injectable Transport (ADR 0006). A request waits its turn in its rate limit bucket
 // (rate-limits.ts), and a 429 is still waited out; a wait longer than `maxRateLimitWait` throws
 // instead. Requests that are safe to repeat (not POST) are retried on network errors, timeouts and 5xx.
-import type { Upload } from "../components.ts";
+import type { AllowedMentions, Upload } from "../components.ts";
 import { DiscordApiError, RateLimitedError, RequestTimeoutError, TransportError } from "../errors.ts";
 import { defaultLogger, type Logger } from "../log.ts";
 import { DISCORD_API, fetchTransport, formData, type Transport } from "../transport.ts";
@@ -54,6 +54,8 @@ export interface RestOptions {
   apiBase?: string | undefined;
   /** Longest wait for one attempt's response, in ms, its body included, before {@link RequestTimeoutError}. Default 10000. */
   timeout?: number | undefined;
+  /** Who messages sent through this client may ping, unless they say so themselves. Default `{ parse: ["users"] }`: never roles or everyone. */
+  allowedMentions?: AllowedMentions | undefined;
   /** @internal The Owning Route Views sent through this client mark their handlers with (ADR 0026). */
   route?: string | undefined;
 }
@@ -97,6 +99,8 @@ export class RestClient {
   readonly #timeout: number;
   /** @internal The Owning Route of Views sent through this client. */
   readonly route: string | undefined;
+  /** @internal Who its messages may ping. */
+  readonly allowedMentions: AllowedMentions | undefined;
 
   constructor(authorization: string | undefined, options: RestOptions = {}) {
     this.#authorization = authorization;
@@ -106,6 +110,7 @@ export class RestClient {
     this.#base = options.apiBase ?? DISCORD_API;
     this.#timeout = options.timeout ?? 10_000;
     this.route = options.route;
+    this.allowedMentions = options.allowedMentions;
   }
 
   /** Sends one request to `route`, decoding the JSON response (`undefined` for 204). */

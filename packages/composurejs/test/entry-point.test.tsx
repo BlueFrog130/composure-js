@@ -31,7 +31,7 @@ describe("entryPoint", () => {
     expect((await answer(app, invoke("Launch"))).body).toEqual({ type: 12 });
     expect(seen).toEqual([4]);
     const closed = new App().command(entryPoint({ name: "Launch", handler: (c) => c.ephemeral("Back at 8") }));
-    expect((await answer(closed, invoke("Launch"))).body).toEqual({ type: 4, data: { content: "Back at 8", flags: 64 } });
+    expect((await answer(closed, invoke("Launch"))).body).toEqual({ type: 4, data: { content: "Back at 8", flags: 64, allowed_mentions: { parse: ["users"] } } });
   });
 
   test('with "discord", an Interaction Discord still sends (before Sync) launches the Activity', async () => {
@@ -83,7 +83,7 @@ describe("c.launchActivity", () => {
       const res = await answer(app, chatInput(name));
       expect(res.body).toEqual({ type: 5 });
       const requests = await res.settle();
-      expect(requests.map((r) => [r.method, r.json])).toEqual([["PATCH", { content: "Something went wrong." }]]);
+      expect(requests.map((r) => [r.method, r.json])).toEqual([["PATCH", { content: "Something went wrong.", allowed_mentions: { parse: ["users"] } }]]);
     }
     expect(entries.filter((e) => e.level === "error").map((e) => (e.error as Error).message)).toEqual([
       "Once deferred, only a message can answer: open a modal or launch an Activity before other slow work, or set autoDefer: false",

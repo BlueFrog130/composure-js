@@ -42,7 +42,7 @@ export const secret = command({
 
 ## Message settings
 
-Wrap the JSX in `<Message>` to set who gets mentioned or to skip the notification:
+Wrap the JSX in `<Message>` to set who gets pinged or to skip the notification:
 
 ```tsx twoslash
 import { command, Message, Text } from "composurejs"
@@ -56,6 +56,16 @@ export const announce = command({
     </Message>
   ),
 })
+```
+
+### Who a message pings
+
+Messages ping users only: a `<@id>` in the text does, a role or `@everyone` shows but pings nobody. That holds for everything the bot sends, `c.client` and `c.bot` included, so text a user typed can't ping a whole server. To ping a role, name it on the message with `allowedMentions={{ roles: [roleId] }}`. To change the default for the whole bot, set it on the App:
+
+```tsx twoslash
+import { App } from "composurejs"
+// ---cut---
+export const app = new App({ allowedMentions: { parse: [] } }) // pings nobody
 ```
 
 ## Files

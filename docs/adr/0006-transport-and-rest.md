@@ -25,3 +25,5 @@ The timeout covers the response's body as well as its headers.
 **Beside a View.** `createMessage`, `editMessage` and `executeWebhook` take `fields` last, for what a View or text does not write (a reply's `message_reference`, `allowed_mentions`, a webhook's `username`). Accepting `{ view, ...fields }` as a message was rejected: every place that takes a message, responses included, would have to say which fields it allows. Flags add up, since a View brings `IS_COMPONENTS_V2`.
 
 **Where Endpoints differ from the spec.** The spec types lists as nullable and permission sets as numbers. Endpoints return an empty list instead of `null`, and take permission sets as bigints too (`Permission.A | Permission.B`), which the client writes as decimal strings. `bot.request` returns what the spec says.
+
+**Who a message may ping** is said in every message body, by `RestOptions.allowedMentions` (ADR 0042).

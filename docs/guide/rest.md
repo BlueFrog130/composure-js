@@ -35,7 +35,7 @@ Message bodies take a View, which is rendered and checked like a response, files
 
 ## Replies and other message fields
 
-What a View or text doesn't write goes in a last argument, `fields`: a reply, `allowed_mentions`, flags, or a webhook's name and avatar.
+What a View or text doesn't write goes in a last argument, `fields`: a reply, `allowed_mentions`, flags, or a webhook's name and avatar. Messages [ping users only](./responses#who-a-message-pings) unless `allowed_mentions` says otherwise; a reply also pings the author it replies to.
 
 ```tsx twoslash
 import { Text } from "composurejs"

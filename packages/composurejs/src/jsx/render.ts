@@ -500,7 +500,8 @@ function renderFile(node: ElementNode, walk: Walk): Json {
   return { ...walk.add(13, node), file: mediaOf(node, walk) };
 }
 
-function allowedMentions(a: AllowedMentions): Json {
+/** `allowedMentions` as Discord takes it, checked. */
+export function allowedMentions(a: AllowedMentions): Json {
   const out: Json = { parse: a.parse ?? [] };
   if (a.repliedUser !== undefined) out.replied_user = a.repliedUser;
   for (const kind of ["users", "roles"] as const) {
