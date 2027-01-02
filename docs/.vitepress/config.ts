@@ -43,6 +43,8 @@ export default defineConfig({
     nav: [
       { text: "Guide", link: "/guide/getting-started" },
       { text: "Components", link: "/guide/components" },
+      { text: "Recipes", link: "/guide/recipes" },
+      { text: "Reference", link: "/guide/reference" },
       { text: "Troubleshooting", link: "/guide/troubleshooting" },
     ],
     sidebar: {
@@ -53,6 +55,7 @@ export default defineConfig({
             { text: "Getting started", link: "/guide/getting-started" },
             { text: "Local development", link: "/guide/local-dev" },
             { text: "Deploying", link: "/guide/deploying" },
+            { text: "Coming from discord.js", link: "/guide/from-discordjs" },
           ],
         },
         {
@@ -93,6 +96,7 @@ export default defineConfig({
             { text: "Testing", link: "/guide/testing" },
             { text: "Logging", link: "/guide/logging" },
             { text: "Troubleshooting", link: "/guide/troubleshooting" },
+            { text: "Reference", link: "/guide/reference" },
           ],
         },
       ],

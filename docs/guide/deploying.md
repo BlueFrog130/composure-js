@@ -16,7 +16,7 @@ The `README.md` of a bot made with `create composurejs` has these steps with its
 5. Add the bot to a server: open `https://discord.com/oauth2/authorize?client_id=<Application ID>&scope=bot+applications.commands`.
 6. Publish the Commands: [`composure sync`](#sync).
 
-If the bot doesn't answer, [`composure doctor`](#composure-doctor) finds what is missing.
+If the bot doesn't answer, [`composure doctor`](#composure-doctor) finds what is missing. To deploy every push from then on, see [GitHub Actions](./github-actions); for a container, [Docker](./docker).
 
 ## Build
 

@@ -101,5 +101,7 @@ If you know React, note that `Counter` keeps no state and nothing re-renders. Ea
 - [Components](./components): every tag, and Discord's limits.
 - [Testing](./testing): send your bot a signed Interaction and check the answer.
 - [Deploying](./deploying): build it and publish the Commands.
+- [Recipes](./recipes): pagination, confirmation, files and polls, ready to copy.
+- [Coming from discord.js](./from-discordjs): what replaces what.
 
 If you work with a coding agent, give it [llms.txt](https://bluefrog130.github.io/composure-js/llms.txt), an index of this guide in Markdown, or [llms-full.txt](https://bluefrog130.github.io/composure-js/llms-full.txt), all of it in one file.

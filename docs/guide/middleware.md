@@ -28,6 +28,20 @@ export const app = new App().use(timing).route(moderation)
 
 An App's middleware covers every Command it lists, whether `.use` comes before or after them. A nested App's runs inside its parents' and covers only its own Commands: `guildOnly` above guards `/ban` but no other Command.
 
+## Autocomplete
+
+It also runs for each suggestion request of its Commands' [autocomplete](./commands#autocomplete), about one per key pressed. A guard is useful there, as it keeps suggestions private too: a message it returns instead of calling `next` is not shown, and the user gets no suggestions. Skip what should happen once per Command, such as counting uses:
+
+```tsx twoslash
+import { middleware } from "composurejs"
+declare function countUse(command: string): Promise<void>
+// ---cut---
+const usage = middleware((c, next) => {
+  if (c.interaction.type === 2) c.waitUntil(countUse(c.interaction.data.name)) // 2: a Command; 3: a click; 4: autocomplete; 5: a modal submit
+  return next()
+})
+```
+
 ## Clicks and modal submits
 
 These run the middleware of the Command whose answer rendered them, and keep it for whatever they render next. `guildOnly` above also guards the buttons `/ban` answers with, and the buttons those buttons render. Messages sent outside any Command (from a Webhook Event, or with a `BotClient` you built yourself) run the root App's middleware. If the Command is later removed, its old buttons answer "This message is outdated.".
@@ -69,4 +83,4 @@ const modsOnly = middleware((c, next) => (c.can(Permission.BanMembers) ? next() 
 export const moderation = new App().use(modsOnly).command(ban)
 ```
 
-Discord's `defaultMemberPermissions` hides a Command from members without the permissions, but anyone who can see a message can press its buttons. A guard like `modsOnly` covers both: the Command and every button it renders.
+[Security](./security) has more on who may do what. Discord's `defaultMemberPermissions` hides a Command from members without the permissions, but anyone who can see a message can press its buttons. A guard like `modsOnly` covers both: the Command and every button it renders.
