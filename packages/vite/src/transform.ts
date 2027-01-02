@@ -1,4 +1,4 @@
-// Inline Handler hoisting (composurejs ADR 0015). Every onClick / onSelect / onSubmit written as a
+// Inline Handler hoisting (ADR 0015). Every onClick / onSelect / onSubmit written as a
 // function, in any module, moves to module scope under a stable id, and its site becomes a
 // reference bound to the values the closure reads from the functions around it (captures.ts). On any
 // other on* prop a function stays one, tagged with its reference (ADR 0036).
@@ -124,7 +124,8 @@ export interface TransformOptions {
 /**
  * Hoists every Inline Handler in one module (ADR 0015): `onClick` / `onSelect` / `onSubmit`
  * written as a function, and `named("id", fn)`. Each becomes a module-level
- * `__composure_handler(id, captures, make)`, and its site becomes `ref.bind([captured values])`.
+ * `const ref = __composure_handler(id, captures, make, where)` (core's `__handler`), and its site
+ * becomes `ref.bind([captured values])`.
  * Undefined when the module has none.
  */
 export function transformHandlers(

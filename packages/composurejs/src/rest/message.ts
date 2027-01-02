@@ -1,5 +1,5 @@
 // REST message bodies accept a View (ADR 0006): rendered and validated exactly as a response is.
-import type { Upload } from "../components.ts";
+import type { Upload } from "../message-parts.ts";
 import { MessageFlags } from "../discord.ts";
 import { ResponseError } from "../errors.ts";
 import type { JSX } from "../jsx-runtime.ts";

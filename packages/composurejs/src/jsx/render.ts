@@ -1,13 +1,13 @@
 // The one validation walk (ADR 0004): flattens the tree, checks placement and Discord's Limits,
 // collects Uploads, and emits component JSON. Every error names the rule and the tags involved.
 import type { APIMessageTopLevelComponent, APIModalInteractionResponseCallbackData } from "discord-api-types/v10";
-import { type AllowedMentions, type Emoji, isUpload, type Upload } from "../components.ts";
+import { type AllowedMentions, type Emoji, isUpload, type Upload } from "../message-parts.ts";
 import { MessageFlags } from "../discord.ts";
 import { prefixOf, withRoute } from "../codec.ts";
 import { localRef, uncompiledHandler } from "../handlers.ts";
 import { RenderError } from "../errors.ts";
 import type { Choices } from "../options.ts";
-import { ACCESSORY, INPUTS, SELECTS } from "../tags.ts";
+import { ACCESSORY, ComponentType, INPUTS, SELECTS } from "../tags.ts";
 import { createNode, type Child, type ElementNode, isNode } from "./node.ts";
 
 /** Discord's limits, checked before it sees a message. */
@@ -96,10 +96,10 @@ class Walk {
     readonly route: string | undefined,
   ) {}
 
-  /** A component of a tag, with the props in {@link SENT}; counted toward the 40. */
-  add(type: number, node: ElementNode): Json {
+  /** The component a tag renders as, with the props in {@link SENT}; counted toward the 40. */
+  add(node: ElementNode): Json {
     this.components++;
-    const out: Json = { type, ...sent(node) };
+    const out: Json = { type: ComponentType[node.tag as keyof typeof ComponentType], ...sent(node) };
     // 0 is the same as none.
     if (out.id) this.once(`id ${out.id as number}`, node.tag);
     return out;
@@ -134,14 +134,14 @@ class Walk {
   /** A media URL; Uploads are attached and referenced as `attachment://<name>`. */
   media(src: unknown, owner: string): string {
     if (isUpload(src)) {
-      if (!UPLOAD_NAME.test(src.name)) throw new RenderError(`Upload name "${src.name}" in ${tag(owner)} may only use letters, digits, "_", "-" and "."`);
+      check(UPLOAD_NAME.test(src.name), `Upload name "${src.name}" in ${tag(owner)} may only use letters, digits, "_", "-" and "."`);
       const existing = this.files.get(src.name);
-      if (existing && existing !== src) throw new RenderError(`Two different Uploads are named "${src.name}"`);
+      check(!existing || existing === src, `Two different Uploads are named "${src.name}"`);
       checkText(owner, "Upload description", src.description, LIMITS.mediaDescription);
       this.files.set(src.name, src);
       return `attachment://${src.name}`;
     }
-    if (typeof src !== "string" || src === "") throw new RenderError(`${tag(owner)} needs a src`);
+    check(typeof src === "string" && src !== "", `${tag(owner)} needs a src`);
     checkUrl(owner, "src", src, LIMITS.mediaUrl);
     return src;
   }
@@ -164,10 +164,10 @@ export async function render(view: Child, options: RenderOptions = {}): Promise<
   const message = typeof only === "object" && only.tag === "Message" ? only : undefined;
   const children = message ? await childrenOf(message) : roots;
   const components = (await renderBlocks(children, undefined, walk)) as unknown as APIMessageTopLevelComponent[];
-  if (components.length === 0) throw new RenderError("The View renders no components");
-  if (walk.components > LIMITS.components) throw new RenderError(`A message can hold at most ${LIMITS.components} components, this View has ${walk.components}`);
+  check(components.length > 0, "The View renders no components");
+  check(walk.components <= LIMITS.components, `A message can hold at most ${LIMITS.components} components, this View has ${walk.components}`);
   walk.checkTextLength();
-  if (walk.files.size > LIMITS.files) throw new RenderError(`A message can carry at most ${LIMITS.files} files, this View has ${walk.files.size}`);
+  check(walk.files.size <= LIMITS.files, `A message can carry at most ${LIMITS.files} files, this View has ${walk.files.size}`);
 
   const props = (message?.props ?? {}) as { ephemeral?: boolean; suppressNotifications?: boolean; allowedMentions?: AllowedMentions };
   let flags: number = MessageFlags.IsComponentsV2;
@@ -181,7 +181,7 @@ export async function render(view: Child, options: RenderOptions = {}): Promise<
 /** Renders a View that must be a message. */
 export async function renderMessage(view: Child, options: RenderOptions = {}): Promise<RenderedMessage> {
   const rendered = await render(view, options);
-  if (rendered.kind !== "message") throw new RenderError("A <Modal> cannot be sent as a message");
+  check(rendered.kind === "message", "A <Modal> cannot be sent as a message");
   return rendered;
 }
 
@@ -212,7 +212,7 @@ function misplaced(child: Flat, parent: string | undefined): RenderError {
   return new RenderError(`${what} cannot go ${parent ? `inside ${tag(parent)}` : "at the top of a message"}`);
 }
 
-function check(ok: boolean, message: string): void {
+function check(ok: boolean, message: string): asserts ok {
   if (!ok) throw new RenderError(message);
 }
 
@@ -259,13 +259,16 @@ function sent({ tag: owner, props }: ElementNode): Json {
   return out;
 }
 
-/** Joins text children (strings and `<br />`), rejecting any other tag. */
+/** The text a child is (a string or `<br />`); undefined for any other tag. */
+const textIn = (child: Flat | undefined): string | undefined => (typeof child === "string" ? child : child?.tag === "br" ? "\n" : undefined);
+
+/** Joins text children, rejecting any other tag. */
 async function textOf(node: ElementNode): Promise<string> {
   let out = "";
   for (const child of await childrenOf(node)) {
-    if (typeof child === "string") out += child;
-    else if (child.tag === "br") out += "\n";
-    else throw misplaced(child, node.tag);
+    const text = textIn(child);
+    if (text === undefined) throw misplaced(child, node.tag);
+    out += text;
   }
   return out;
 }
@@ -273,15 +276,17 @@ async function textOf(node: ElementNode): Promise<string> {
 /** Renders children in order; bare text and `<br />` between tags join into one Text Display. */
 async function renderChildren(children: readonly Flat[], walk: Walk, one: (node: ElementNode) => Json | Promise<Json>): Promise<Json[]> {
   const out: Json[] = [];
-  let text = "";
+  let joined = "";
+  // The undefined at the end renders the text after the last tag.
   for (const child of [...children, undefined]) {
-    if (typeof child === "string") text += child;
-    else if (child?.tag === "br") text += "\n";
-    else {
-      if (text.trim() !== "") out.push(await renderText(createNode("Text", { content: text }), walk));
-      text = "";
-      if (child) out.push(await one(child));
+    const text = textIn(child);
+    if (text !== undefined) {
+      joined += text;
+      continue;
     }
+    if (joined.trim() !== "") out.push(await renderText(createNode("Text", { content: joined }), walk));
+    joined = "";
+    if (child) out.push(await one(child as ElementNode));
   }
   return out;
 }
@@ -318,11 +323,11 @@ async function renderText(node: ElementNode, walk: Walk): Promise<Json> {
   const content = typeof node.props.content === "string" ? node.props.content : await textOf(node);
   check(content.trim() !== "", "<Text> is empty; Discord rejects empty text");
   walk.textLength += content.length;
-  return { ...walk.add(10, node), content };
+  return { ...walk.add(node), content };
 }
 
 async function renderContainer(node: ElementNode, walk: Walk): Promise<Json> {
-  const container = walk.add(17, node);
+  const container = walk.add(node);
   const { accentColor } = node.props;
   checkWhole(node.tag, "accentColor", accentColor, 0xffffff);
   if (accentColor !== undefined) container.accent_color = accentColor;
@@ -332,10 +337,10 @@ async function renderContainer(node: ElementNode, walk: Walk): Promise<Json> {
 }
 
 async function renderSection(node: ElementNode, walk: Walk): Promise<Json> {
-  const section = walk.add(9, node);
+  const section = walk.add(node);
   const components = (section.components = await renderChildren(await childrenOf(node), walk, (child) => {
     if (child.tag === "Text") return renderText(child, walk);
-    if (ACCESSORY.includes(child.tag)) throw new RenderError(`${tag(child.tag)} goes in <Section accessory={..}>, not inside <Section>`);
+    check(!ACCESSORY.includes(child.tag), `${tag(child.tag)} goes in <Section accessory={..}>, not inside <Section>`);
     throw misplaced(child, node.tag);
   }));
   checkCount(node.tag, "blocks of text", components.length, LIMITS.sectionTexts);
@@ -350,7 +355,7 @@ async function renderSection(node: ElementNode, walk: Walk): Promise<Json> {
 }
 
 async function renderRow(node: ElementNode, walk: Walk): Promise<Json> {
-  const row = walk.add(1, node);
+  const row = walk.add(node);
   const nodes = await tagsOf(node, ["Button", ...SELECTS]);
   const select = nodes.find((n) => n.tag !== "Button");
   if (select) {
@@ -378,7 +383,7 @@ async function renderButton(node: ElementNode, walk: Walk): Promise<Json> {
     emoji?: Emoji;
   };
   const label = p.label ?? ((await textOf(node)).trim() || undefined);
-  const button = walk.add(2, node);
+  const button = walk.add(node);
   const acts = p.customId !== undefined || Boolean(p.onClick);
   if (p.skuId !== undefined) {
     check(label === undefined && p.emoji === undefined && !acts && p.url === undefined, "A premium <Button> (skuId) has no label, emoji, customId, onClick or url");
@@ -409,13 +414,12 @@ function emoji(owner: string, value: Emoji): Json {
   return parts;
 }
 
-const SELECT_TYPES: Record<string, number> = { StringSelect: 3, UserSelect: 5, RoleSelect: 6, MentionableSelect: 7, ChannelSelect: 8 };
 const DEFAULT_TYPE: Record<string, string> = { UserSelect: "user", RoleSelect: "role", ChannelSelect: "channel" };
 
 async function renderSelect(node: ElementNode, walk: Walk): Promise<Json> {
   const { tag: owner, props } = node;
   const { defaultValues, channelTypes } = props as { defaultValues?: (string | { id: string; type: string })[]; channelTypes?: number[] };
-  const select = walk.add(SELECT_TYPES[owner]!, node);
+  const select = walk.add(node);
   select.custom_id = walk.customId(walk.modal ? inputName(node, walk) : handlerId(node, "onSelect", walk), owner);
   for (const prop of walk.modal ? ["disabled"] : ["required", "name"]) {
     check(props[prop] === undefined, `${tag(owner)} ${prop} only applies in ${walk.modal ? "messages" : "modals"}`);
@@ -481,23 +485,23 @@ async function renderOptions(node: ElementNode, min: number, max: number): Promi
 
 const mediaOf = (node: ElementNode, walk: Walk) => ({ url: walk.media(node.props.src, node.tag) });
 
-const renderThumbnail = (node: ElementNode, walk: Walk): Json => ({ ...walk.add(11, node), media: mediaOf(node, walk) });
+const renderThumbnail = (node: ElementNode, walk: Walk): Json => ({ ...walk.add(node), media: mediaOf(node, walk) });
 
 async function renderGallery(node: ElementNode, walk: Walk): Promise<Json> {
   const items = (await tagsOf(node, ["Item"])).map((item) => ({ ...sent(item), media: mediaOf(item, walk) }));
   checkCount(node.tag, "<Item>s", items.length, LIMITS.galleryItems);
-  return { ...walk.add(12, node), items };
+  return { ...walk.add(node), items };
 }
 
 function renderSeparator(node: ElementNode, walk: Walk): Json {
   const { spacing } = node.props;
-  return { ...walk.add(14, node), ...(spacing !== undefined && { spacing: spacing === "large" ? 2 : 1 }) };
+  return { ...walk.add(node), ...(spacing !== undefined && { spacing: spacing === "large" ? 2 : 1 }) };
 }
 
 function renderFile(node: ElementNode, walk: Walk): Json {
   const { src } = node.props;
   check(isUpload(src) || (typeof src === "string" && src.startsWith("attachment://")), "<File> src must be an Upload or attachment://<name>");
-  return { ...walk.add(13, node), file: mediaOf(node, walk) };
+  return { ...walk.add(node), file: mediaOf(node, walk) };
 }
 
 /** `allowedMentions` as Discord takes it, checked. */
@@ -529,7 +533,7 @@ async function renderModal(node: ElementNode, route: string | undefined): Promis
     if (child.tag === "Text") return renderText(child, walk);
     check(child.tag !== "Label" || !form, "<Label> cannot go next to <Modal form={..}>: add it to the Form as a Field");
     if (child.tag === "Label") return renderLabel(child, walk);
-    if (INPUTS.includes(child.tag)) throw new RenderError(`${tag(child.tag)} goes inside a <Label> in a <Modal>`);
+    check(!INPUTS.includes(child.tag), `${tag(child.tag)} goes inside a <Label> in a <Modal>`);
     throw misplaced(child, node.tag);
   });
   if (form) {
@@ -546,15 +550,13 @@ async function renderLabel(node: ElementNode, walk: Walk): Promise<Json> {
   checkText(node.tag, "text", label ?? "", LIMITS.labelText, 1);
   const inputs = await tagsOf(node, INPUTS);
   check(inputs.length === 1, `<Label> holds exactly one input, "${label!}" has ${inputs.length}`);
-  return { ...walk.add(18, node), label, component: await renderInput(inputs[0]!, walk) };
+  return { ...walk.add(node), label, component: await renderInput(inputs[0]!, walk) };
 }
-
-const INPUT_TYPES: Record<string, number> = { TextInput: 4, FileUpload: 19, RadioGroup: 21, CheckboxGroup: 22, Checkbox: 23 };
 
 async function renderInput(node: ElementNode, walk: Walk): Promise<Json> {
   const { tag: owner, props } = node;
   if (SELECTS.includes(owner)) return renderSelect(node, walk);
-  const input = walk.add(INPUT_TYPES[owner]!, node);
+  const input = walk.add(node);
   input.custom_id = walk.customId(inputName(node, walk), owner);
   switch (owner) {
     case "TextInput": {
@@ -598,7 +600,7 @@ function handlerId(node: ElementNode, prop: string, walk: Walk): unknown {
     handler = localRef(handler);
     if (handler === undefined) throw uncompiledHandler(`<${node.tag} ${prop}>`);
   }
-  if (customId !== undefined && handler !== undefined) throw new RenderError(`${tag(node.tag)} takes customId or ${prop}, not both`);
+  check(customId === undefined || handler === undefined, `${tag(node.tag)} takes customId or ${prop}, not both`);
   if (typeof handler === "string") return withRoute(handler, walk.route);
   check(customId !== undefined, `${tag(node.tag)} has no action: give it ${prop}${node.tag === "Button" ? ", url, skuId" : ""} or customId`);
   return customId;

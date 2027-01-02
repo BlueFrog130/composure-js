@@ -1,6 +1,6 @@
 # Inline Handlers anywhere, compiled by the required Vite plugin; no View declarations
 
-Supersedes ADR 0005 and ADR 0012, and replaces the Codecs of ADR 0009.
+Supersedes [ADR 0005](./0005-view-inline-handlers.md) and [ADR 0012](./0012-handlers-and-modal-fields.md), and replaces the Codecs of [ADR 0009](./0009-custom-id-codec.md). Amended by [ADR 0026](./0026-owning-route.md) (a click runs its Owning Route's middleware), [ADR 0028](./0028-forms.md) (a modal's inputs as a Form), [ADR 0029](./0029-handler-lock.md) and [ADR 0035](./0035-handler-fingerprints.md) (the build checks ids against a committed lock), [ADR 0036](./0036-custom-handler-props.md) (a component's own `on*` props) and [ADR 0043](./0043-register.md) (handlers' `c` is typed through `Register`).
 
 ADR 0005 carried composure-rs's constraints into TypeScript. Its handlers had to live in a `view(prefix, { props: { .. }, render: (props, on) => .. })` with Props declared as Codecs, named with `on("name", ..)` and listed with `app.view(..)`, plus `component()` / `modal()` for everything else. A counter declared its Props twice and its handlers by string. TypeScript and a required compiler allow what React developers expect instead. A component is a plain function, a handler is written where the button is, and a click "just" updates the message:
 

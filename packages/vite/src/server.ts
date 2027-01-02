@@ -1,6 +1,6 @@
 // The Default Server (ADR 0024): node:http in Web Request/Response, tracked Background Work,
-// graceful shutdown, GET /health. Runs on Node and Bun. `vite build` for `node` / `bun` wraps the
-// App in it unless the plugin's `entry` names a server entry of your own, which can import these.
+// graceful shutdown, GET /health. Runs on Node and Bun. The bundle `server()` builds wraps
+// the App in it (ADR 0025), unless its `entry` names a server entry of your own, which can import these.
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { constants } from "node:os";

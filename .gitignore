@@ -1,6 +1,5 @@
 node_modules/
 dist/
-coverage/
 .wrangler/
 .dev.vars*
 .env
@@ -9,4 +8,3 @@ coverage/
 *.log
 .tmp/
 **/.vitepress/cache/
-packages/*/LICENSE

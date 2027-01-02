@@ -1,18 +1,17 @@
 import type { APIMessageComponentInteraction, APIModalSubmitInteraction, RESTPostAPIApplicationCommandsJSONBody } from "discord-api-types/v10";
+import { type Built, buildTree, type Listing, type Once } from "./app-tree.ts";
 import type { AnyCommand } from "./command.ts";
-import type { AllowedMentions } from "./components.ts";
 import type { Context } from "./context.ts";
 import { type Credentials, credentialsFromEnv } from "./credentials.ts";
-import { routeKey } from "./codec.ts";
 import { raceTimer, TIMED_OUT } from "./defer.ts";
 import { AppConfigError } from "./errors.ts";
 import type { EventContext, EventHandler } from "./events.ts";
-import { allowedMentions } from "./jsx/render.ts";
 import { createLogger, defaultLogger, type Logger, type LoggerOptions, serializeError } from "./log.ts";
+import type { AllowedMentions } from "./message-parts.ts";
 import type { Middleware } from "./middleware.ts";
 import { handleInteraction, type HandleOptions, runWork, serverError } from "./pipeline.ts";
 import type { Output } from "./response.ts";
-import { fetchTransport, type Transport } from "./transport.ts";
+import type { Transport } from "./transport.ts";
 import type { BindingsOf, DataOf, Env, MaybePromise, Platform, RegisteredEnv } from "./types.ts";
 import { importPublicKey } from "./verify.ts";
 
@@ -75,36 +74,6 @@ export type CustomIdHandler<E extends Env = RegisteredEnv> = (
 /** Anything an App lists. */
 export type Route<E extends Env = RegisteredEnv> = AnyCommand<E> | App<E>;
 
-/** A top-level Command with the middleware around it, outermost first. */
-export interface RouteEntry<E extends Env = RegisteredEnv> {
-  command: AnyCommand<E>;
-  chain: Middleware<E>[];
-  /** Its Owning Route key, carried in the `custom_id` of handlers its answers render (ADR 0026). */
-  route: string;
-}
-
-/** The App tree flattened for dispatch. */
-export interface Built<E extends Env = RegisteredEnv> {
-  /** Keyed by `${type}:${name}`. */
-  commands: Map<string, RouteEntry<E>>;
-  /** The same entries, keyed by Owning Route key. */
-  routes: Map<string, RouteEntry<E>>;
-  /** The root App's middleware: for Interactions no Command answers, and every component and modal submit. */
-  middleware: Middleware<E>[];
-  onError: ErrorRenderer<E> | undefined;
-  onCustomId: CustomIdHandler<E> | undefined;
-  logger: Logger;
-  maxSignatureAge: number;
-  transport: Transport;
-  maxRateLimitWait: number;
-  requestTimeout: number;
-  allowedMentions: AllowedMentions | undefined;
-  events: EventHandler<E> | undefined;
-  eventsPath: string;
-  /** Auto Defer's threshold in ms, or undefined when off. */
-  autoDeferAfter: number | undefined;
-}
-
 /**
  * What a loader returns, loaded once per isolate (ADR 0008): requests that arrive meanwhile share
  * the load, and a failure or a loader that takes too long is not kept.
@@ -139,19 +108,14 @@ let generation = 0;
  * for dispatch and Sync; Apps nest with {@link App.route}.
  */
 export class App<E extends Env = RegisteredEnv> {
-  readonly #options: AppOptions<E>;
-  readonly #routes: Route<E>[] = [];
-  readonly #middleware: Middleware<E>[] = [];
-  #onError: ErrorRenderer<E> | undefined;
-  #onCustomId: CustomIdHandler<E> | undefined;
-  #events: EventHandler<E> | undefined;
+  readonly #listing: Listing<E>;
   #built: { at: number; built: Built<E> } | undefined;
   readonly #credentials = new Loaded<Credentials>();
   readonly #data = new Loaded<DataOf<E>>();
   #logger: Logger | undefined;
 
   constructor(options: AppOptions<E> = {}) {
-    this.#options = options;
+    this.#listing = { options, routes: [], middleware: [] };
   }
 
   /** Lists a Command, Group, user/message Command, or the Entry Point. */
@@ -170,17 +134,14 @@ export class App<E extends Env = RegisteredEnv> {
    * inside). Middleware runs in the order added, whether added before or after the Routes.
    */
   use(...middleware: Middleware<E>[]): this {
-    this.#middleware.push(...middleware);
+    this.#listing.middleware.push(...middleware);
     generation++;
     return this;
   }
 
   /** Sets the Error Renderer. At most one App in a tree may set it. */
   onError(renderer: ErrorRenderer<E>): this {
-    if (this.#onError) throw new AppConfigError("onError is already set on this App");
-    this.#onError = renderer;
-    generation++;
-    return this;
+    return this.#setOnce("onError", renderer);
   }
 
   /**
@@ -194,18 +155,12 @@ export class App<E extends Env = RegisteredEnv> {
    * ```
    */
   onCustomId(handler: CustomIdHandler<E>): this {
-    if (this.#onCustomId) throw new AppConfigError("onCustomId is already set on this App");
-    this.#onCustomId = handler;
-    generation++;
-    return this;
+    return this.#setOnce("onCustomId", handler);
   }
 
   /** Answers Webhook Events (ACKed at once, handled as Background Work). At most one App in a tree may set it. */
   events(handler: EventHandler<E>): this {
-    if (this.#events) throw new AppConfigError("events is already set on this App");
-    this.#events = handler;
-    generation++;
-    return this;
+    return this.#setOnce("events", handler);
   }
 
   /** The Command Definitions this tree publishes, with their Scope (none: global). What Sync makes Discord match. */
@@ -278,119 +233,43 @@ export class App<E extends Env = RegisteredEnv> {
   #loaders(env: BindingsOf<E>, platform: Platform | undefined): HandleOptions<E> {
     return {
       credentials: () => this.#loadCredentials(env, platform),
-      loadData: () => this.#data.get("data", () => this.#loadData(env), this.#options.loadTimeout, platform),
+      loadData: () => this.#data.get("data", () => this.#loadData(env), this.#listing.options.loadTimeout, platform),
       env,
       platform,
     };
   }
 
   #add(route: Route<E>): this {
-    this.#routes.push(route);
+    this.#listing.routes.push(route);
+    generation++;
+    return this;
+  }
+
+  #setOnce<K extends Once>(key: K, value: Listing<E>[K]): this {
+    if (this.#listing[key]) throw new AppConfigError(`${key} is already set on this App`);
+    this.#listing[key] = value;
     generation++;
     return this;
   }
 
   #log(): Logger {
-    const { logger } = this.#options;
+    const { logger } = this.#listing.options;
     return (this.#logger ??= logger === undefined ? defaultLogger() : typeof (logger as Logger).error === "function" ? (logger as Logger) : createLogger(logger as LoggerOptions));
   }
 
   #loadCredentials(env: BindingsOf<E>, platform?: Platform): MaybePromise<Credentials> {
-    const { credentials = credentialsFromEnv, loadTimeout } = this.#options;
+    const { credentials = credentialsFromEnv, loadTimeout } = this.#listing.options;
     return typeof credentials === "function" ? this.#credentials.get("credentials", () => credentials(env), loadTimeout, platform) : credentials;
   }
 
   async #loadData(env: BindingsOf<E>): Promise<DataOf<E>> {
-    return (await this.#options.data?.(env)) as DataOf<E>;
+    return (await this.#listing.options.data?.(env)) as DataOf<E>;
   }
 
   #build(): Built<E> {
-    if (this.#built?.at === generation) return this.#built.built;
-    const logger = this.#log();
-    const built: Built<E> = {
-      commands: new Map(),
-      routes: new Map(),
-      middleware: [...this.#middleware],
-      onError: undefined,
-      onCustomId: undefined,
-      logger,
-      maxSignatureAge: this.#options.maxSignatureAge ?? 300,
-      transport: this.#options.transport ?? fetchTransport,
-      maxRateLimitWait: this.#options.maxRateLimitWait ?? 2000,
-      requestTimeout: this.#options.requestTimeout ?? 10_000,
-      allowedMentions: checkMentions(this.#options.allowedMentions),
-      events: undefined,
-      eventsPath: this.#options.eventsPath ?? "/events",
-      autoDeferAfter: this.#options.autoDefer === false ? undefined : (this.#options.autoDefer?.after ?? 2000),
-    };
-    const seen = new Map<string, string>();
-    let onErrorAt: string | undefined;
-    let onCustomIdAt: string | undefined;
-    let eventsAt: string | undefined;
-    let entryPoint: { name: string; at: string } | undefined;
-
-    const visit = (app: App<E>, path: string, stack: Set<App<E>>, outer: Middleware<E>[]) => {
-      if (stack.has(app)) throw new AppConfigError(`${path}: Apps route to each other in a cycle`);
-      stack.add(app);
-      const chain = [...outer, ...app.#middleware];
-      if (app !== this && (app.#options.credentials || app.#options.data)) {
-        logger.warn({ msg: "credentials and data on a nested App are ignored; set them on the root App", path });
-      }
-      if (app.#onError) {
-        if (onErrorAt) throw new AppConfigError(`onError is set twice in one App tree: at ${onErrorAt} and at ${path}`);
-        onErrorAt = path;
-        built.onError = app.#onError;
-      }
-      if (app.#onCustomId) {
-        if (onCustomIdAt) throw new AppConfigError(`onCustomId is set twice in one App tree: at ${onCustomIdAt} and at ${path}`);
-        onCustomIdAt = path;
-        built.onCustomId = app.#onCustomId;
-      }
-      if (app.#events) {
-        // A bot has one events URL (composure-rs ADR 0013).
-        if (eventsAt) throw new AppConfigError(`events is set twice in one App tree: at ${eventsAt} and at ${path}`);
-        eventsAt = path;
-        built.events = app.#events;
-      }
-      app.#routes.forEach((route, index) => {
-        const at = `${path}.route[${index}]`;
-        if (route instanceof App) return visit(route, at, stack, chain);
-        const key = `${route.type}:${route.name}`;
-        const first = seen.get(key);
-        if (first) throw new AppConfigError(`${describe(route)} is listed twice: at ${first} and at ${at}`);
-        seen.set(key, at);
-        if (route.kind === "entryPoint") {
-          if (entryPoint) throw new AppConfigError(`An app has one Entry Point: "${entryPoint.name}" is at ${entryPoint.at} and "${route.name}" at ${at}`);
-          entryPoint = { name: route.name, at };
-        }
-        const entry = { command: route, chain, route: routeKey(route.type, route.name) };
-        const clash = built.routes.get(entry.route);
-        if (clash) throw new AppConfigError(`${describe(clash.command)} and ${describe(route)} share an Owning Route key; rename one`);
-        built.commands.set(key, entry);
-        built.routes.set(entry.route, entry);
-      });
-      stack.delete(app);
-    };
-    visit(this, "app", new Set(), []);
-    this.#built = { at: generation, built };
-    return built;
+    if (this.#built?.at !== generation) this.#built = { at: generation, built: buildTree(this, (app) => app.#listing, this.#log()) };
+    return this.#built.built;
   }
-}
-
-function checkMentions(mentions: AllowedMentions | undefined): AllowedMentions | undefined {
-  try {
-    if (mentions) allowedMentions(mentions);
-  } catch (error) {
-    throw new AppConfigError(`new App({ allowedMentions }): ${(error as Error).message}`);
-  }
-  return mentions;
-}
-
-function describe(command: AnyCommand<any>): string {
-  if (command.kind === "user") return `User Command "${command.name}"`;
-  if (command.kind === "message") return `Message Command "${command.name}"`;
-  if (command.kind === "entryPoint") return `Entry Point "${command.name}"`;
-  return `Command "/${command.name}"`;
 }
 
 /** @internal Pipeline and testing access to an App's build and loaders. */

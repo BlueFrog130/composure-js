@@ -1,5 +1,6 @@
 // The request pipeline every platform shares (ADR 0007). An entry only maps a platform call to it.
-import { type App, type Built, internals } from "./app.ts";
+import { type App, internals } from "./app.ts";
+import type { Built } from "./app-tree.ts";
 import { prefixOf } from "./codec.ts";
 import { Context } from "./context.ts";
 import type { Credentials } from "./credentials.ts";

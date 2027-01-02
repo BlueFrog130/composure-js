@@ -3,12 +3,16 @@ import { type Interaction, type InteractionResponse, MessageFlags } from "../dis
 import type { EventContext } from "../events.ts";
 import { handleInteraction, runWork } from "../pipeline.ts";
 import type { Json } from "../response.ts";
+import { ComponentType } from "../tags.ts";
 import type { Transport } from "../transport.ts";
 import type { BindingsOf, DataOf, Env, MaybePromise, Platform } from "../types.ts";
 import { type Buildable, type Chosen, component, type ComponentBuilder, modalSubmit, inputName, type ModalSubmitBuilder, type SubmittedValue } from "./builders.ts";
 import { TestKey } from "./key.ts";
 import { asSource, type Exchange, messagesAfter, recordExchanges, shownBy } from "./messages.ts";
 import { MockTransport, type RecordedFile, type RecordedRequest } from "./transport.ts";
+
+const { StringSelect, UserSelect, RoleSelect, MentionableSelect, ChannelSelect } = ComponentType;
+const SELECT_TYPES: readonly number[] = [StringSelect, UserSelect, RoleSelect, MentionableSelect, ChannelSelect];
 
 /** Background Work held until the test runs it. */
 export class TestPlatform implements Required<Platform> {
@@ -171,13 +175,13 @@ export class TestResponse {
     const content = this.data?.content;
     // A View's message has empty content.
     if (typeof content === "string" && content) return content;
-    const texts = this.allComponents.filter((c) => c.type === 10).map((c) => c.content as string);
+    const texts = this.allComponents.filter((c) => c.type === ComponentType.Text).map((c) => c.content as string);
     return texts.length > 0 ? texts.join("\n") : undefined;
   }
 
   /** A click on the button with this label or `custom_id`, on the message this response shows. */
   click(labelOrId: string): ComponentBuilder {
-    const buttons = this.allComponents.filter((c) => c.type === 2);
+    const buttons = this.allComponents.filter((c) => c.type === ComponentType.Button);
     const button = buttons.find((c) => c.custom_id === labelOrId) ?? buttons.find((c) => c.label === labelOrId);
     if (!button || typeof button.custom_id !== "string") {
       throw new Error(`No clickable button "${labelOrId}"; buttons: ${buttons.map((b) => String(b.label ?? b.custom_id ?? b.url)).join(", ") || "none"}`);
@@ -191,7 +195,7 @@ export class TestResponse {
    * role, mentionable or channel select the entities (`{ id: "2", username: "bob" }`) or just their ids.
    */
   select(idOrPlaceholder: string, values: readonly Chosen[]): ComponentBuilder {
-    const selects = this.allComponents.filter((c) => [3, 5, 6, 7, 8].includes(c.type as number));
+    const selects = this.allComponents.filter((c) => SELECT_TYPES.includes(c.type as number));
     const select = selects.find((c) => c.custom_id === idOrPlaceholder) ?? selects.find((c) => c.placeholder === idOrPlaceholder);
     if (!select) throw new Error(`No select "${idOrPlaceholder}"; selects: ${selects.map((s) => String(s.custom_id)).join(", ") || "none"}`);
     return component(select.custom_id as string)

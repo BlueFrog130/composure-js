@@ -30,6 +30,8 @@ jobs:
       - run: pnpm install --frozen-lockfile
       # The published packages share one version (ADR 0021).
       - run: node scripts/check-versions.mjs
+      # CLAUDE.md, docs/ARCHITECTURE.md and the ADR index name the files there are.
+      - run: node scripts/check-docs.mjs
       - run: pnpm lint
       - run: pnpm fmt:check
       - run: pnpm typecheck

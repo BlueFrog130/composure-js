@@ -47,13 +47,8 @@
       "types": "./dist/jsx-dev-runtime.d.ts",
       "default": "./dist/jsx-dev-runtime.js"
     },
-    "./components": {
-      "@composurejs/source": "./src/components.ts",
-      "types": "./dist/components.d.ts",
-      "default": "./dist/components.js"
-    },
     "./placement": {
-      "@composurejs/source": "./src/placement.ts",
+      "@composurejs/source": "./src/placement/index.ts",
       "types": "./dist/placement.d.ts",
       "default": "./dist/placement.js"
     },
@@ -75,8 +70,7 @@
   },
   "scripts": {
     "build": "tsdown",
-    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.core.json && tsc -p test/register",
-    "prepack": "node -e \"require('fs').copyFileSync('../../LICENSE','LICENSE')\""
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.core.json && tsc -p test/register"
   },
   "dependencies": {
     "discord-api-types": "^0.38.57"

@@ -1,0 +1,15 @@
+name: Feature
+description: Something composurejs cannot do, or makes hard
+labels: [needs-triage]
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: What are you building, and what is in the way?
+    validations:
+      required: true
+  - type: textarea
+    id: api
+    attributes:
+      label: How would you like to write it?
+      description: Code, if you have something in mind. Link Discord's docs when it is about their API.

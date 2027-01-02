@@ -1,5 +1,5 @@
 // Auto Defer (ADR 0027), and delivering an answer once its Interaction has been deferred (ADR 0007).
-import type { Built } from "./app.ts";
+import type { Built } from "./app-tree.ts";
 import type { Context } from "./context.ts";
 import { type Interaction, InteractionType, MessageFlags, ResponseType } from "./discord.ts";
 import { ownerOf } from "./dispatch.ts";
