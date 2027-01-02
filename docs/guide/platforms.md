@@ -35,7 +35,9 @@ export default defineConfig({
 })
 ```
 
-It listens on `PORT` (or 3000), passes `process.env` as the env, answers `GET /health` and caps bodies at 1 MiB. Background Work runs on tracked promises. On SIGTERM it stops accepting requests and waits up to 30 seconds for that work. It runs on Node and on Bun.
+It listens on `PORT` (or 3000), passes `process.env` as the env, answers `GET /health` and caps bodies at 1 MiB. It runs on Node and on Bun. `DISCORD_PUBLIC_KEY` is checked at startup: when it is missing or malformed, the server logs it and answers Interactions with 500 until the key loads.
+
+On SIGTERM it stops accepting connections, then waits up to 30 seconds for the requests being answered and for Background Work, and closes what is left. Your platform must allow that long: Docker kills a container 10 seconds after asking it to stop unless you raise `--stop-timeout` (`stop_grace_period` in Compose), and Kubernetes after 30. Raise that limit, or lower `shutdownGrace` below it in an entry of your own.
 
 The Default Server ships in `@composurejs/vite/server`, not in core: core uses no Node APIs, so it runs unchanged on Workers, and the server is built into your bundle by `server()` either way, so it adds no runtime dependency.
 
@@ -64,6 +66,8 @@ export default defineConfig({
   plugins: [composure(), server({ entry: "src/server.ts" })],
 })
 ```
+
+Behind a load balancer or reverse proxy that keeps connections open, set `keepAliveTimeout` above the proxy's own idle timeout (`serve(app, { keepAliveTimeout: 65_000 })` for one of 60 seconds). Node closes an idle connection after 5 seconds, and a proxy that sends a request down one just being closed answers Discord with a 502.
 
 The entry can skip `@composurejs/vite/server` entirely and call `app.fetch` from anything that speaks Web `Request`/`Response`: `Bun.serve`, Deno, Hono, a serverless handler. Pass the env, and a platform with `waitUntil` if the host keeps running after the response; without one, Background Work finishes before the response is sent ([Deferring](./deferring)).
 

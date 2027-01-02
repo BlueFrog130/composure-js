@@ -3,15 +3,24 @@
 /** A cloudflared release, and the asset for each `${process.platform}-${process.arch}` with its SHA-256. */
 export interface CloudflaredRelease {
   version: string;
-  assets: Partial<Record<string, { file: string; sha256: string }>>;
+  /** `binarySha256`: of the binary inside a `.tgz`, which is what the cache holds. */
+  assets: Partial<Record<string, { file: string; sha256: string; binarySha256?: string }>>;
 }
 
 /** The cloudflared release the Dev Loop downloads when none is installed. */
 export const CLOUDFLARED_RELEASE: CloudflaredRelease = {
   version: "2026.10.3",
   assets: {
-    "darwin-arm64": { file: "cloudflared-darwin-arm64.tgz", sha256: "1165d14b6f6360a3b8c283d7d1100024d6ec7cd9bc9e32519e96150645f3ec55" },
-    "darwin-x64": { file: "cloudflared-darwin-amd64.tgz", sha256: "81b7b85f2376815c4f59b1aa323887b62e16ce8b67555c2e1577dc23f2a82000" },
+    "darwin-arm64": {
+      file: "cloudflared-darwin-arm64.tgz",
+      sha256: "1165d14b6f6360a3b8c283d7d1100024d6ec7cd9bc9e32519e96150645f3ec55",
+      binarySha256: "f249139e0541fa589c987397d867cc16c83ab1236d31eb6782f2e4552ee9cf80",
+    },
+    "darwin-x64": {
+      file: "cloudflared-darwin-amd64.tgz",
+      sha256: "81b7b85f2376815c4f59b1aa323887b62e16ce8b67555c2e1577dc23f2a82000",
+      binarySha256: "947e2942d6a59922d80190d23b12f3ade8da16e23e3bd937182a48993b7c00db",
+    },
     "linux-arm": { file: "cloudflared-linux-arm", sha256: "76f35faae119881ddf766b61baa9e27803aea6bea7111ed4170ed1b7a5c8637e" },
     "linux-arm64": { file: "cloudflared-linux-arm64", sha256: "89297ebfb9e8c99c0dc013a1140601453cf3798d8306c5591651f4a3f5210be8" },
     "linux-ia32": { file: "cloudflared-linux-386", sha256: "7c533230928eae6443d6d87dce16e0af67fa1f60fb56860dca4e09883a8ee394" },

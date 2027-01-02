@@ -11,6 +11,7 @@ import { handleInteraction } from "./pipeline.ts";
 import type { Output } from "./response.ts";
 import { fetchTransport, type Transport } from "./transport.ts";
 import type { BindingsOf, DataOf, Env, MaybePromise, Platform } from "./types.ts";
+import { importPublicKey } from "./verify.ts";
 
 export interface AppOptions<E extends Env> {
   /** Credentials, or a loader run once per isolate. Default: `credentialsFromEnv(env)`. */
@@ -26,7 +27,7 @@ export interface AppOptions<E extends Env> {
   maxSignatureAge?: number;
   /** Sends REST requests (ADR 0006). Default `fetch`; tests inject a MockTransport. */
   transport?: Transport;
-  /** Longest 429 wait at runtime, in ms, before throwing. Default 2000. */
+  /** Longest wait for one rate limit window to end, in ms, before a REST request throws `RateLimitedError`. Default 2000. */
   maxRateLimitWait?: number;
   /** Longest wait for one REST response, in ms. Default 10000. */
   requestTimeout?: number;
@@ -100,6 +101,7 @@ export class App<E extends Env = Env> {
   #onError: ErrorRenderer<E> | undefined;
   #events: EventHandler<E> | undefined;
   #built: { at: number; built: Built<E> } | undefined;
+  #credentials: Promise<Credentials> | undefined;
   #resolved: Promise<Resolved<E>> | undefined;
   #logger: Logger | undefined;
 
@@ -174,6 +176,20 @@ export class App<E extends Env = Env> {
     }
   };
 
+  /**
+   * For a server at startup: resolves the Credentials before a request needs them (without loading
+   * Bot Data) and logs what is wrong. Never rejects: a failure is not cached, so the next request
+   * tries again.
+   * @internal
+   */
+  async checkCredentials(env: BindingsOf<E>): Promise<void> {
+    try {
+      await importPublicKey((await this.#loadCredentials(env)).publicKey);
+    } catch (error) {
+      this.#log().error({ msg: "No usable Credentials; every Interaction is answered with 500 until they load", error: serializeError(error) });
+    }
+  }
+
   /** @internal */
   get [INTERNAL]() {
     return { build: () => this.#build(), loadData: (env: BindingsOf<E>) => this.#loadData(env) };
@@ -192,17 +208,23 @@ export class App<E extends Env = Env> {
 
   #resolve(env: BindingsOf<E>): Promise<Resolved<E>> {
     // Once per isolate; a failure is not cached (ADR 0008).
-    this.#resolved ??= (async () => {
-      const { credentials } = this.#options;
-      return {
-        credentials: typeof credentials === "function" ? await credentials(env) : (credentials ?? credentialsFromEnv(env)),
-        data: await this.#loadData(env),
-      };
-    })().catch((error: unknown) => {
+    this.#resolved ??= (async () => ({ credentials: await this.#loadCredentials(env), data: await this.#loadData(env) }))().catch((error: unknown) => {
       this.#resolved = undefined;
       throw error;
     });
     return this.#resolved;
+  }
+
+  /** Once per isolate, like {@link App.#resolve}. */
+  #loadCredentials(env: BindingsOf<E>): Promise<Credentials> {
+    this.#credentials ??= (async () => {
+      const { credentials } = this.#options;
+      return typeof credentials === "function" ? await credentials(env) : (credentials ?? credentialsFromEnv(env));
+    })().catch((error: unknown) => {
+      this.#credentials = undefined;
+      throw error;
+    });
+    return this.#credentials;
   }
 
   async #loadData(env: BindingsOf<E>): Promise<DataOf<E>> {
