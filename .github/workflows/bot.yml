@@ -1,27 +1,19 @@
 name: Deploy bot
 
-# Deploys composurejs's own bot (bots/composure) to Cloudflare Workers and syncs its Commands: on
-# pushes to main that change it or the packages it builds on, after each release (so /about shows
-# the released version), and by hand.
+# Deploys composurejs's own bot (bots/composure) to Cloudflare Workers and syncs its Commands.
+# release.yml calls it once per push to main, after CI and after the publish if there was one; it can
+# also be run by hand.
 #
 # Secrets: CLOUDFLARE_API_TOKEN (Workers Scripts: Edit), CLOUDFLARE_ACCOUNT_ID, DISCORD_TOKEN and
 # DISCORD_APPLICATION_ID (the production application's: composurejs's, not composure-rs's). The
 # Worker's own secrets are set once with `wrangler secret put` (bots/composure/README.md).
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "bots/composure/**"
-      - "packages/**"
-      - "docs/guide/**"
-      - "pnpm-lock.yaml"
-      - ".github/workflows/bot.yml"
-  workflow_run:
-    workflows: [Release]
-    types: [completed]
-    branches: [main]
+  workflow_call:
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 concurrency:
   group: bot-deploy
@@ -30,13 +22,14 @@ concurrency:
 jobs:
   deploy:
     name: Deploy and sync
-    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     environment: bot
     steps:
-      - uses: actions/checkout@v5
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: 24
           cache: pnpm

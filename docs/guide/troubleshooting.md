@@ -23,6 +23,10 @@ Run `composure sync` (or set [`dev.guild`](./local-dev#options) while developing
 
 The button's handler id no longer exists, or its values no longer decode. Usually the handler moved, was renamed, or now captures something different. Use [`named()`](./views#ids-deploys-and-named) for messages meant to last.
 
+### `Buttons already sent would run another handler`
+
+Handlers were added, removed or reordered in a component, so a generated id now belongs to another one. Write the handler it belonged to as `named("_..", ..)`, as the message says ([The Handler Lock](./deploying#the-handler-lock)).
+
 ## Errors from your code
 
 ### `<Button onClick> got a function the build did not compile`
@@ -38,6 +42,14 @@ Write the function inline on the prop, or declare it with `const go = (c) => ..`
 ### `The onClick handler reads go, a function declared inside a function`
 
 A hoisted handler cannot reach a function declared in the component around it. Declare it inside the handler, or at module scope.
+
+### `The onClick handler reads this of the function around it`
+
+A hoisted handler has no `this`, `super` or `arguments` of the method it was written in. Read the value into a `const` before the JSX (`const { price } = this`) and use that.
+
+### `The onClick handler reads .., which the module neither declares nor imports`
+
+Import it. If it is a global your project adds itself, read it as `globalThis.name`, or declare it in the module with `declare const`.
 
 ### ``The handler in .. captures `user`, which is an object``
 

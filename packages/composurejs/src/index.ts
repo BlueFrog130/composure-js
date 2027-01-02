@@ -64,6 +64,7 @@ export * from "./components.ts";
 export type { JSX } from "./jsx-runtime.ts";
 export {
   __handler,
+  __unhoistable,
   type ClickHandler,
   type ComponentContext,
   type HandlerRef,

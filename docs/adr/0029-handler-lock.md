@@ -2,7 +2,7 @@
 
 Builds on [ADR 0015](./0015-inline-handlers-everywhere.md), whose generated Handler Ids change when a handler moves, its owner is renamed, handlers are reordered, or it captures something new.
 
-Each such change is safe in itself: old buttons get the Fallback, never the wrong handler. But it is silent. A refactor ships, and every button already sent answers "This message is outdated."; the author learns that `named()` existed after the users do. Nothing in a code review shows it, because the ids are derived.
+Each such change is safe in itself: old buttons get the Fallback, never the wrong handler. (Not so: an id is a position, and can go to another handler. Amended by [ADR 0035](./0035-handler-fingerprints.md), which adds a fingerprint to each entry.) But it is silent. A refactor ships, and every button already sent answers "This message is outdated."; the author learns that `named()` existed after the users do. Nothing in a code review shows it, because the ids are derived.
 
 **What.** `composure()` records, during `vite build`, every handler each module ships: its id, where it is (`file: owner`), and its captured paths. The build compares that with `composure.handlers.json` at the Vite root, which the bot commits:
 
