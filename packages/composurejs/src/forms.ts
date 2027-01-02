@@ -1,10 +1,13 @@
 // Forms (ADR 0028): a modal's inputs defined once, from which the modal is rendered and its
 // submitted values typed and parsed. Each Field becomes a <Label> around one input; a Field that
 // parses its value (numbers) or resolves it (users, roles, channels) says so in its input's
-// custom_id, so a modal still open across a deploy decodes the same way.
+// custom_id, so a modal still open across a deploy decodes the same way. The values are then checked
+// against the Form as it is now, so the handler only ever sees what its types say.
 import { joinFields } from "./codec.ts";
-import { AppConfigError } from "./errors.ts";
+import { AppConfigError, UserError } from "./errors.ts";
+import { checkRange, type ModalValues, SUBMITTED } from "./handlers.ts";
 import { createNode, type ElementNode } from "./jsx/node.ts";
+import { LIMITS } from "./jsx/render.ts";
 import type { Attachment, Choices, PartialChannel, ResolvedUser, Role } from "./options.ts";
 
 /** What one Field renders and how its value comes back. */
@@ -55,6 +58,8 @@ export const FORM = Symbol.for("composurejs.form");
 export interface Form<V = Record<string, unknown>, P = Partial<V>> {
   /** Renders the Form's Labels, prefilled. */
   readonly [FORM]: (values: Record<string, unknown>) => ElementNode[];
+  /** Checks what a modal submits, throwing a User Error for what the Form does not allow. */
+  readonly [SUBMITTED]: (values: ModalValues) => ModalValues;
   readonly fields: Readonly<Record<string, FieldSpec>>;
   /** Types only. */
   readonly __values?: V;
@@ -78,9 +83,15 @@ export function form<const F extends Fields>(fields: F): Form<FormValues<F>, For
   for (const [key, f] of Object.entries(fields)) {
     if (!KEY.test(key)) throw new AppConfigError(`Form field "${key}": keys are 1-40 letters, digits, "_" or "-", starting with a letter`);
     if (!(f instanceof Field)) throw new AppConfigError(`Form field "${key}" is not a Field; make it with field.text(..), field.radio(..), ...`);
+    const { length } = marked(key, f.spec);
+    if (length > LIMITS.customId) {
+      throw new AppConfigError(
+        `Form field "${key}": its key, label, min and max make a custom_id of ${length} characters; the limit is ${LIMITS.customId}. Shorten the key or the label`,
+      );
+    }
     specs[key] = f.spec;
   }
-  const made: Form<FormValues<F>, FormPrefill<F>> = { [FORM]: (values) => formLabels(made, values), fields: specs };
+  const made: Form<FormValues<F>, FormPrefill<F>> = { [FORM]: (values) => formLabels(made, values), [SUBMITTED]: (values) => submittedValues(specs, values), fields: specs };
   return made;
 }
 
@@ -211,4 +222,53 @@ export function formLabels(form: Form, values: Record<string, unknown> = {}): El
     }
     return createNode("Label", { text: spec.label, ...(spec.description !== undefined && { description: spec.description }), children: input });
   });
+}
+
+function submittedValues(fields: Record<string, FieldSpec>, values: ModalValues): ModalValues {
+  const out = { ...values };
+  for (const [key, spec] of Object.entries(fields)) out[key] = submittedValue(spec, values[key], key in values);
+  return out;
+}
+
+/** One Field's value, as its type says. Discord checks most of this; a modal opened before a deploy was made from another Form. */
+function submittedValue(spec: FieldSpec, value: unknown, present: boolean): unknown {
+  const { kind, label, required, choices, min, max } = spec;
+  const fail = (what: string): never => {
+    throw new UserError(`"${label}" ${what}.`);
+  };
+  const changed = () => fail("has changed since you opened this form. Open it again");
+  /** What an empty Field gives: `empty` when it may be left out. */
+  const missing = (empty: unknown) => (!required ? empty : present ? fail("is required") : changed());
+  const offered = (v: unknown) => choices!.some((c) => c.value === v) || changed();
+
+  switch (kind) {
+    case "checkbox":
+      return value === true;
+    case "text":
+      if (value === undefined) return missing(undefined);
+      if (typeof value !== "string") return changed();
+      // Discord's count of an emoji may be either, so the count that lets more through decides.
+      if (spec.minLength !== undefined && value.length < spec.minLength) fail(`must be at least ${spec.minLength} characters`);
+      if (spec.maxLength !== undefined && [...value].length > spec.maxLength) fail(`must be at most ${spec.maxLength} characters`);
+      return value;
+    case "integer":
+    case "number":
+      if (value === undefined) return missing(undefined);
+      if (typeof value !== "number" || (kind === "integer" && !Number.isInteger(value))) return changed();
+      checkRange(label, value, min, max);
+      return value;
+    case "radio":
+      if (value === undefined) return missing(undefined);
+      offered(value);
+      return value;
+  }
+  if (value !== undefined && !Array.isArray(value)) return changed();
+  const list = (value ?? []) as unknown[];
+  if (list.length === 0) return min === 0 ? list : missing(list);
+  if (choices) list.forEach(offered);
+  else if (list.some((v) => typeof v !== "object")) changed();
+  const most = max ?? (kind === "checkboxes" ? choices!.length : 1);
+  if (min !== undefined && list.length < min) fail(`needs at least ${min}`);
+  if (list.length > most) fail(`takes at most ${most}`);
+  return list;
 }

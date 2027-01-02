@@ -1,8 +1,9 @@
 // Forms (ADR 0028): typed modal inputs, rendered from their definition and parsed on submit.
 // Compiled by @composurejs/vite, as in a bot's build.
 import { describe, expect, expectTypeOf, test } from "vitest";
-import { App, command, defineChoices, field, form, Label, type LogEntry, type Logger, Modal, type ResolvedUser, Row, StringSelect, Text, TextInput } from "composurejs";
+import { App, command, defineChoices, field, form, Label, type LogEntry, type Logger, Modal, render, type ResolvedUser, Row, StringSelect, Text, TextInput } from "composurejs";
 import { answer, chatInput, modalSubmit } from "composurejs/testing";
+import { SUBMITTED } from "../src/handlers.ts";
 
 function recordingLogger() {
   const entries: (LogEntry & { level: string })[] = [];
@@ -129,9 +130,104 @@ describe("forms", () => {
     ]);
   });
 
+  test("a custom_id too long for Discord fails where the Form is defined", () => {
+    expect(() => form({ ["k".repeat(40)]: field.integer({ label: "x".repeat(45), min: -1_000_000, max: 1_000_000 }) })).toThrow(
+      /^Form field "k+": its key, label, min and max make a custom_id of \d+ characters; the limit is 100\. Shorten the key or the label$/,
+    );
+  });
+
+  test("a Field that takes 0 is not required", async () => {
+    const zero = form({ a: field.select(Topics, { label: "A", min: 0 }), b: field.files({ label: "B", min: 0 }) });
+    const { data } = await render(<Modal title="Z" customId="z" form={zero} />);
+    expect(data.components).toMatchObject([{ component: { min_values: 0, required: false } }, { component: { min_values: 0, required: false } }]);
+  });
+
   test("form keys and checkbox optionality are checked when defined", () => {
     expect(() => form({ "bad key": field.checkbox({ label: "x" }) })).toThrow('Form field "bad key": keys are 1-40 letters');
     expect(() => field.checkbox({ label: "x" }).optional()).toThrow("never required");
+  });
+});
+
+const single = form({
+  notes: field.text({ label: "Notes", minLength: 2, maxLength: 4 }).optional(),
+  stars: field.integer({ label: "Stars", min: 1, max: 5 }).optional(),
+  mood: field.radio(Mood, { label: "Mood" }).optional(),
+  agree: field.checkbox({ label: "Agree" }),
+});
+const several = form({
+  topics: field.select(Topics, { label: "Topics", max: 2 }).optional(),
+  about: field.checkboxes(Topics, { label: "About", min: 2 }).optional(),
+  who: field.user({ label: "Who" }).optional(),
+  shots: field.files({ label: "Shots" }).optional(),
+});
+const must = form({ notes: field.text({ label: "Notes" }), mood: field.radio(Mood, { label: "Mood" }), topics: field.select(Topics, { label: "Topics" }) });
+
+/** The last values a handler received. At module scope, like the Forms, for the hoisted handlers to reach. */
+let got: unknown;
+
+// What the modal was opened with and what is submitted may differ: a deploy in between, or a made-up submit.
+describe("submitted values are checked against the Form", () => {
+  const app = new App()
+    .command(command({ name: "single", description: "S", handler: () => <Modal title="S" form={single} onSubmit={(c, v) => ((got = v), c.reply("handled"))} /> }))
+    .command(command({ name: "several", description: "S", handler: () => <Modal title="S" form={several} onSubmit={(c, v) => ((got = v), c.reply("handled"))} /> }))
+    .command(command({ name: "must", description: "M", handler: () => <Modal title="M" form={must} onSubmit={(c, v) => ((got = v), c.reply("handled"))} /> }))
+    .command(
+      command({
+        name: "live",
+        description: "L",
+        handler: (c) => {
+          const live = form({ pick: field.select(defineChoices({ [c.user.id]: "Mine", other: "Other" }), { label: "Pick" }) });
+          return <Modal title="L" form={live} onSubmit={(c, v) => c.ephemeral(`picked ${v.pick.join()}`)} />;
+        },
+      }),
+    );
+  const submit = async (name: string, values: Record<string, string | boolean | string[] | null>) => {
+    got = undefined;
+    const opened = await answer(app, chatInput(name));
+    let interaction = modalSubmit(opened.data!.custom_id as string);
+    for (const [key, value] of Object.entries(values)) interaction = interaction.field(key, value as string);
+    const res = await answer(app, interaction);
+    if (res.text !== "handled") expect([res.isEphemeral, got]).toEqual([true, undefined]);
+    return res.text;
+  };
+  const changed = (label: string) => `"${label}" has changed since you opened this form. Open it again.`;
+
+  test.each([
+    ["a removed choice", "single", { mood: "awful" }, changed("Mood")],
+    ["a removed choice of several", "several", { topics: ["bugs", "praise"] }, changed("Topics")],
+    ["too few", "several", { about: ["bugs"] }, '"About" needs at least 2.'],
+    ["too short", "single", { notes: "a" }, '"Notes" must be at least 2 characters.'],
+    ["too long", "single", { notes: "abcde" }, '"Notes" must be at most 4 characters.'],
+    ["a number the Form no longer allows", "single", { "stars~n:1:9:Stars": "7" }, '"Stars" must be at most 5.'],
+    ["a number Field that was text", "single", { stars: "4" }, changed("Stars")],
+    ["a text Field that was a number", "single", { "notes~n:::Notes": "42" }, changed("Notes")],
+    ["a user Field that was a select", "several", { who: ["bugs"] }, changed("Who")],
+  ])("%s answers with a User Error naming the Field", async (_, name, values, message) => {
+    expect(await submit(name, values as never)).toBe(message);
+  });
+
+  test("too many", () => {
+    const two = form({ one: field.select(Topics, { label: "One" }) });
+    expect(() => two[SUBMITTED]({ one: ["bugs", "ideas"] })).toThrow('"One" takes at most 1.');
+  });
+
+  test("a required Field left empty, or added since the modal was opened", async () => {
+    expect(await submit("must", { notes: "", mood: "fine", topics: ["bugs"] })).toBe('"Notes" is required.');
+    expect(await submit("must", { notes: "x", mood: "fine", topics: [] })).toBe('"Topics" is required.');
+    expect(await submit("must", { notes: "x", topics: ["bugs"] })).toBe(changed("Mood"));
+  });
+
+  test("everything optional left out gives what the types say", async () => {
+    expect(await submit("several", {})).toBe("handled");
+    expect(got).toEqual({ topics: [], about: [], who: [], shots: [] });
+    expect(await submit("single", {})).toBe("handled");
+    expect(got).toEqual({ notes: undefined, stars: undefined, mood: undefined, agree: false });
+    expect(await submit("single", { notes: "🍪🍪🍪🍪", agree: true, removed: "x" })).toBe("handled");
+    expect(got).toMatchObject({ notes: "🍪🍪🍪🍪", agree: true, removed: "x" });
+  });
+
+  test("a Form made where the modal renders is not checked: another user's may offer other choices", async () => {
+    expect(await submit("live", { pick: ["someone-else"] })).toBe("picked someone-else");
   });
 });
 

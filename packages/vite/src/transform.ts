@@ -7,8 +7,9 @@ import { createHash } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import MagicString, { type SourceMap } from "magic-string";
 import { parseSync } from "oxc-parser";
+import { modalForms } from "./modal-forms.ts";
 
-type Node = { type: string; start: number; end: number; [key: string]: any };
+export type Node = { type: string; start: number; end: number; [key: string]: any };
 
 export class HandlerTransformError extends Error {
   override name = "HandlerTransformError";
@@ -105,7 +106,7 @@ function blockDeclarations(statements: Node[], declared?: Map<string, Declared>)
  * Names declared in one scope; `params` are the enclosing function's parameters. A block (or a
  * function's block body) also keeps its `declared` bindings, itself, and the nodes around it.
  */
-type Scope = Set<string> & { params?: Set<string>; declared?: Map<string, Declared>; block?: Node; parents?: Node[] };
+export type Scope = Set<string> & { params?: Set<string>; declared?: Map<string, Declared>; block?: Node; parents?: Node[] };
 
 const unwrap = (expr: Node): Node =>
   expr.type === "ParenthesizedExpression" || expr.type === "TSAsExpression" || expr.type === "TSSatisfiesExpression" || expr.type === "TSNonNullExpression"
@@ -113,7 +114,8 @@ const unwrap = (expr: Node): Node =>
     : expr;
 
 /** The function a local declaration holds as written (`const go = (c) => ..`, `function go() {}`), if any. */
-const declaredFunction = (d: Declared): Node | undefined => (d.kind === "function" ? d.node : d.node.init && isFunction(unwrap(d.node.init)) ? unwrap(d.node.init) : undefined);
+export const declaredFunction = (d: Declared): Node | undefined =>
+  d.kind === "function" ? d.node : d.node.init && isFunction(unwrap(d.node.init)) ? unwrap(d.node.init) : undefined;
 
 interface Visitor {
   /** Return false to skip the node's children. */
@@ -122,7 +124,7 @@ interface Visitor {
 }
 
 /** Walks `node` tracking lexical scopes; reports identifier references. */
-function walk(node: Node, visitor: Visitor, parents: Node[] = [], scopes: Scope[] = []): void {
+export function walk(node: Node, visitor: Visitor, parents: Node[] = [], scopes: Scope[] = []): void {
   if (visitor.enter?.(node, parents, scopes) === false) return;
   const inner = [...parents, node];
 
@@ -242,7 +244,7 @@ function isReference(node: Node, parent: Node | undefined): boolean {
   return true;
 }
 
-const findScope = (scopes: Scope[], name: string) => {
+export const findScope = (scopes: Scope[], name: string) => {
   for (let i = scopes.length - 1; i >= 0; i--) if (scopes[i]!.has(name)) return i;
   return -1;
 };
@@ -445,6 +447,7 @@ export function transformHandlers(
   const s = new MagicString(code);
   const order = sites.map((_, i) => i).sort((a, b) => sites[b]!.replace.start - sites[a]!.replace.start);
   const decls: string[] = [];
+  const forms = modalForms(program);
   for (const i of order) {
     const site = sites[i]!;
     const ref = `__composure_h${i}`;
@@ -456,8 +459,9 @@ export function transformHandlers(
     else s.overwrite(site.replace.start, site.replace.end, site.reference ? `(typeof ${closure} === "function" ? ${bound} : ${closure})` : bound);
     const roots = [...new Set(site.locals.map((path) => path.split(".")[0]!))];
     const where = `${file}: ${site.owner}`;
+    const form = forms.get(site.closure.start);
     decls[i] =
-      `const ${ref} = __composure_handler(${JSON.stringify(ids[i])}, ${JSON.stringify(site.locals)}, (${roots.length > 0 ? `{ ${roots.join(", ")} }` : ""}) => (${closure}), ${JSON.stringify(where)});`;
+      `const ${ref} = __composure_handler(${JSON.stringify(ids[i])}, ${JSON.stringify(site.locals)}, (${roots.length > 0 ? `{ ${roots.join(", ")} }` : ""}) => (${closure}), ${JSON.stringify(where)}${form ? `, () => ${form}` : ""});`;
   }
   const header = `\nimport { __handler as __composure_handler } from "composurejs";\n${decls.join("\n")}\n`;
   if (lastImport) s.appendLeft(lastImport.end, header);
@@ -470,7 +474,7 @@ export function transformHandlers(
  * The expressions a handler prop can take its value from: both branches of `?:`, the right side of
  * `&&`, both sides of `||` and `??`, through parentheses and type assertions.
  */
-function handlerLeaves(expr: Node): Node[] {
+export function handlerLeaves(expr: Node): Node[] {
   switch (expr.type) {
     case "ParenthesizedExpression":
     case "TSAsExpression":
