@@ -184,14 +184,17 @@ export function checkOptions(path: string, options: Options): void {
         else throw new AppConfigError(`${at}: choice values of a string Option must be strings`);
       }
     }
-    const { min, max, minLength, maxLength } = spec;
     for (const limit of ["min", "max"] as const) if (spec[limit] !== undefined) checkNumber(`${at} ${limit}`, spec.type, spec[limit]);
     for (const limit of ["minLength", "maxLength"] as const) {
       const length = spec[limit] ?? 1;
       if (!Number.isInteger(length) || length < (limit === "minLength" ? 0 : 1) || length > 6000) throw new AppConfigError(`${at}: ${limit} must be a whole number up to 6000`);
     }
-    if (min! > max!) throw new AppConfigError(`${at}: min is greater than max`);
-    if (minLength! > maxLength!) throw new AppConfigError(`${at}: minLength is greater than maxLength`);
+    for (const [low, high] of [
+      ["min", "max"],
+      ["minLength", "maxLength"],
+    ] as const) {
+      if (spec[low]! > spec[high]!) throw new AppConfigError(`${at}: ${low} is greater than ${high}`);
+    }
   }
 }
 

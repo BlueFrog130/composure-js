@@ -292,7 +292,7 @@ describe("component JSON", () => {
       </Modal>,
     ).catch((e: unknown) => e);
     // 6 components: one over the limit of 5.
-    expect(rendered).toEqual(new RenderError("A <Modal> holds 1-5 <Label>s and <Text>s, it has 6"));
+    expect(rendered).toEqual(new RenderError("A <Modal> holds 1-5 <Label>s and <Text>s, this one has 6"));
 
     const ok = await render(
       <Modal title="Report" customId="report">
@@ -395,7 +395,7 @@ describe("placement errors name parent and child", () => {
         <Text>3</Text>
         <Text>4</Text>
       </Section>,
-      "<Section> needs 1-3 blocks of text, it has 4",
+      "A <Section> holds 1-3 blocks of text, this one has 4",
     ],
     [
       "select with buttons",
@@ -403,7 +403,7 @@ describe("placement errors name parent and child", () => {
         <Button customId="a">a</Button>
         <UserSelect customId="u" />
       </Row>,
-      "A <Row> holds up to 5 <Button>s or one select, not <Button> + <UserSelect>",
+      "A select must be alone in its <Row>",
     ],
     [
       "6 buttons",
@@ -412,7 +412,7 @@ describe("placement errors name parent and child", () => {
           <Button customId={`b${i}`}>{i}</Button>
         ))}
       </Row>,
-      "A <Row> holds at most 5 <Button>s, this one has 6",
+      "A <Row> holds 1-5 <Button>s, this one has 6",
     ],
     [
       "Message nested",
@@ -550,7 +550,7 @@ describe("Limits are checked before Discord sees the message", () => {
           ))}
         </StringSelect>
       </Row>,
-      "<StringSelect> needs 1-25 options, it has 26",
+      "A <StringSelect> holds 1-25 options, this one has 26",
     ],
     [
       "duplicate option value",
@@ -569,7 +569,7 @@ describe("Limits are checked before Discord sees the message", () => {
           <Option value="a">A</Option>
         </StringSelect>
       </Row>,
-      "<StringSelect> maxValues must be a whole number, 1-1",
+      "<StringSelect> minValues is 1 and maxValues 3; they must be whole numbers up to 1",
     ],
     [
       "11 gallery items",
@@ -578,7 +578,7 @@ describe("Limits are checked before Discord sees the message", () => {
           <Item src={`https://x.test/${i}`} />
         ))}
       </Gallery>,
-      "<Gallery> needs 1-10 <Item>s, it has 11",
+      "A <Gallery> holds 1-10 <Item>s, this one has 11",
     ],
     ["upload name", <File src={upload("my file.txt", "x")} />, 'Upload name "my file.txt" in <File> may only use letters'],
     [
@@ -613,7 +613,7 @@ describe("Limits are checked before Discord sees the message", () => {
           <TextInput name="a" maxLength={4001} />
         </Label>
       </Modal>,
-      "<TextInput> maxLength must be a whole number, 1-4000",
+      "<TextInput> minLength is 0 and maxLength 4001; they must be whole numbers up to 4000",
     ],
   ])("%s", async (_, view, message) => {
     await fails(view, message);
@@ -657,13 +657,17 @@ describe("values Discord refuses", () => {
     ["link with onClick", row(<Button url="https://x.test" label="x" onClick={(c) => c.reply("x")} />), "A link <Button> (url) cannot have a customId or onClick"],
     ["premium with onClick", row(<Button skuId="1" onClick={(c) => c.reply("x")} />), "A premium <Button> (skuId) has no label, emoji, customId, onClick or url"],
     ["skuId", row(<Button skuId="gold" />), "<Button> skuId must be an id"],
-    ["minValues above the default maxValues", row(<StringSelect customId="s" options={Two} minValues={2} />), "<StringSelect> minValues is greater than maxValues (1)"],
-    ["minValues above maxValues", row(<UserSelect customId="s" minValues={3} maxValues={2} />), "<UserSelect> minValues is greater than maxValues"],
+    [
+      "minValues above the default maxValues",
+      row(<StringSelect customId="s" options={Two} minValues={2} />),
+      "<StringSelect> minValues is 2 and maxValues 1; they must be whole numbers up to 2, minValues no more than maxValues",
+    ],
+    ["minValues above maxValues", row(<UserSelect customId="s" minValues={3} maxValues={2} />), "<UserSelect> minValues is 3 and maxValues 2"],
     ["more defaults than maxValues", row(<UserSelect customId="s" defaultValues={["1", "2"]} />), "<UserSelect> defaultValues must be up to 1 ids"],
     ["defaults that are not ids", row(<RoleSelect customId="s" defaultValues={["admin"]} />), "<RoleSelect> defaultValues must be up to 1 ids"],
     ["select without an action", row(<UserSelect />), "<UserSelect> has no action: give it onSelect or customId"],
-    ["one radio option", input(<RadioGroup name="r" options={defineChoices({ a: "A" })} />), "<RadioGroup> needs 2-10 options, it has 1"],
-    ["file type", input(<FileUpload name="f" fileTypes={["pdf"]} />), '<FileUpload> fileTypes must be up to 10 of "image", "video", "audio" or extensions like ".pdf"'],
+    ["one radio option", input(<RadioGroup name="r" options={defineChoices({ a: "A" })} />), "A <RadioGroup> holds 2-10 options, this one has 1"],
+    ["file type", input(<FileUpload name="f" fileTypes={["pdf"]} />), "<FileUpload> fileTypes must be up to 10 of image, video, audio and extensions (.pdf)"],
     ["required with minValues 0", input(<UserSelect name="u" required minValues={0} />), "<UserSelect> is required, so minValues cannot be 0"],
     [
       "empty Label description",

@@ -110,7 +110,7 @@ When a message breaks one of Discord's rules, the user sees "This interaction fa
 
 - `<Container> cannot go inside <Container>`
 - `text cannot go inside <Row>`
-- `A <Row> holds at most 5 <Button>s, this one has 6`
+- `A <Row> holds 1-5 <Button>s, this one has 6`
 - `custom_id "x" is used twice in one message (<Button> and <Button>)`
 - `<Button> label is 81 characters; the limit is 80`
 - `A message can hold at most 40 components`, and `at most 4000 characters of text`

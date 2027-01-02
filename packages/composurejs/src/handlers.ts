@@ -43,7 +43,7 @@ interface Handler {
   readonly where: string;
   make(captures: Record<string, any>): (...args: any[]) => unknown;
   /** The Form of the `<Modal>` an `onSubmit` is written in, when it is a module-level one. */
-  form?(): { [SUBMITTED]?(values: ModalValues): ModalValues } | undefined;
+  form?: (() => { [SUBMITTED]?(values: ModalValues): ModalValues } | undefined) | undefined;
 }
 
 const registry = new Map<string, Handler>();
@@ -60,7 +60,7 @@ export function __handler(id: string, captures: readonly string[], make: Handler
   if (existing && existing.where.split(":")[0] !== where.split(":")[0]) {
     throw new RenderError(`Handler id "${id}" is used twice: in ${existing.where} and in ${where}`);
   }
-  registry.set(id, { id, captures, make, where, ...(form && { form }) });
+  registry.set(id, { id, captures, make, where, form });
   /** The `custom_id` carrying the captured values, checked for the 100-character limit at render. */
   const bind = (values: readonly unknown[]): HandlerRef => {
     const fields = values.map((value, i) => {
@@ -143,9 +143,12 @@ export async function dispatchHandler(c: Context<any, any>, customId: string): P
   }
   const interaction = c.interaction as APIMessageComponentInteraction | APIModalSubmitInteraction;
   const data = interaction.data as { values?: unknown; components?: unknown[]; resolved?: APIInteractionDataResolved };
-  const extra = interaction.type === 5 ? modalValues(data.components, data.resolved) : Array.isArray(data.values) ? data.values : [];
-  const checked = interaction.type === 5 ? handler.form?.()?.[SUBMITTED]?.(extra as ModalValues) : undefined;
-  return (await handler.make(captures)(c, checked ?? extra)) as Output;
+  let extra: unknown = Array.isArray(data.values) ? data.values : [];
+  if (interaction.type === 5) {
+    const values = modalValues(data.components, data.resolved);
+    extra = handler.form?.()?.[SUBMITTED]?.(values) ?? values;
+  }
+  return (await handler.make(captures)(c, extra)) as Output;
 }
 
 /**
@@ -219,9 +222,9 @@ function parseNumber(raw: unknown, whole: boolean, min: string | undefined, max:
 }
 
 /** A User Error naming the Field when its number is out of range; an empty limit is none. */
-export function checkRange(label: string, value: number, min: string | number = "", max: string | number = ""): void {
-  if (min !== "" && value < Number(min)) throw new UserError(`"${label}" must be at least ${min}.`);
-  if (max !== "" && value > Number(max)) throw new UserError(`"${label}" must be at most ${max}.`);
+export function checkRange(label: string, value: number, min: string | number = "", max: string | number = "", unit = ""): void {
+  if (min !== "" && value < Number(min)) throw new UserError(`"${label}" must be at least ${min}${unit}.`);
+  if (max !== "" && value > Number(max)) throw new UserError(`"${label}" must be at most ${max}${unit}.`);
 }
 
 /** A selected id as the entity Discord resolved it, by select type (5 user, 6 role, 7 mentionable, 8 channel). */
