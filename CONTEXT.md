@@ -169,7 +169,7 @@ A plain function used as a tag in a View: it returns markup, and may place the `
 _Avoid_: Custom component, user component, component (alone)
 
 **Inline Handler**:
-A function written as `onClick` / `onSelect` / `onSubmit` anywhere in markup, or a function a component declares locally (`const inc = (c) => ..`) and names in such a prop. `@composurejs/vite` hoists it to module scope under a stable id, and what it reads from the functions around it (props, locals, loop variables, a command handler's `c`) travels in its `custom_id` (ADR 0015).
+A function written as `onClick` / `onSelect` / `onSubmit` anywhere in markup, or a function a component declares locally (`const inc = (c) => ..`) and names in such a prop, or one on a component's own `on*` prop that the component places on a tag (ADR 0036). `@composurejs/vite` hoists it to module scope under a stable id, and what it reads from the functions around it (props, locals, loop variables, a command handler's `c`) travels in its `custom_id` (ADR 0015).
 _Avoid_: Callback, listener, Component Handler
 
 **Capture**:
@@ -181,7 +181,7 @@ The routing part of a `custom_id`: generated (`_` and a hash of file, owner, pos
 _Avoid_: Prefix, key
 
 **Handler Lock**:
-The committed list of every Handler Id a bot's code ships, with what each captures, so a change that would turn messages already sent into the Fallback is seen in review and stopped in CI.
+The committed list of every Handler Id a bot's code ships, with what each captures and a fingerprint of its code, so a change that would turn messages already sent into the Fallback, or make them run another handler, is seen in review and stopped in CI.
 _Avoid_: Manifest, snapshot
 
 **Form**:

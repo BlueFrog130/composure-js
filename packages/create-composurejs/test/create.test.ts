@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { type Env, main } from "../src/create.ts";
+import { type Env, install, main } from "../src/create.ts";
 import { generate, type Template } from "../src/templates.ts";
 
 const VERSIONS = { composurejs: "^1.2.3", cli: "^1.0.0", vitePlugin: "^1.1.0", vite: "^8.3.5" };
@@ -16,7 +16,7 @@ function env(overrides: Partial<Env> = {}) {
     userAgent: "pnpm/12.8.0 node/v26.8.1",
     interactive: false,
     versions: VERSIONS,
-    install: async (dir, pm) => (installs.push(`${pm} ${dir}`), true),
+    install: async (dir, pm) => (installs.push(`${pm} ${dir}`), { ok: true, output: "" }),
     out: (t) => out.push(t),
     err: (t) => err.push(t),
     ...overrides,
@@ -46,9 +46,11 @@ afterEach(() => {
   prompts.answers.length = 0;
   prompts.asked.length = 0;
   prompts.rejected.length = 0;
+  screen.length = 0;
 });
-// clack writes to stdout; keep test output readable.
-vi.spyOn(process.stdout, "write").mockImplementation(() => true);
+// clack writes to stdout; keep test output readable, and what it wrote for the tests that check it.
+const screen: string[] = [];
+vi.spyOn(process.stdout, "write").mockImplementation((chunk) => (screen.push(String(chunk)), true));
 
 describe("generate", () => {
   test.each(["cloudflare", "node", "bun"] as Template[])("%s: the shared App and tests, plus its entry", (template) => {
@@ -90,6 +92,14 @@ describe("generate", () => {
     expect(JSON.parse(cf["package.json"]!).dependencies).toEqual({ composurejs: "^1.2.3" });
   });
 
+  test("cloudflare allows the build scripts its dependencies need; node and bun have none to allow", () => {
+    const workspace = generate("cloudflare", "my-bot", VERSIONS)["pnpm-workspace.yaml"];
+    expect(workspace).toContain("allowBuilds:\n  esbuild: true\n  workerd: true\n");
+    // bun install would copy it into package.json as workspaces.
+    expect(workspace).not.toContain("packages:");
+    for (const template of ["node", "bun"] as const) expect(generate(template, "my-bot", VERSIONS)).not.toHaveProperty(["pnpm-workspace.yaml"]);
+  });
+
   test.each(["cloudflare", "node", "bun"] as Template[])("%s: secrets in .env.local (dev) and .env.production.local, never .dev.vars", (template) => {
     const files = generate(template, "my-bot", VERSIONS);
     for (const path of [".env.example", "README.md"]) {
@@ -123,6 +133,25 @@ describe("create-composurejs", () => {
     expect(await main(["--no-install"], t.env)).toBe(0);
     expect(existsSync(`${tmp}my-bot/wrangler.jsonc`)).toBe(true);
     expect(t.installs).toEqual([]);
+  });
+
+  test("a failed install prints what the package manager said and keeps its command in Next steps", async () => {
+    const t = env({ install: async () => ({ ok: false, output: "ERR_PNPM_IGNORED_BUILDS Ignored build scripts: workerd\n" }) });
+    expect(await main(["my-bot"], t.env)).toBe(0);
+    expect(t.err.join("\n")).toContain("ERR_PNPM_IGNORED_BUILDS Ignored build scripts: workerd");
+    expect(screen.join("")).toMatch(/cd my-bot.*pnpm install.*cp \.env\.example/s);
+
+    screen.length = 0;
+    expect(await main(["other"], env().env)).toBe(0);
+    expect(screen.join("")).not.toContain("pnpm install");
+  });
+
+  test("install returns everything the package manager printed, or why it did not start", async () => {
+    mkdirSync(tmp, { recursive: true });
+    // npm fails on a package.json it cannot parse, without reaching the network.
+    writeFileSync(`${tmp}package.json`, "{");
+    expect(await install(tmp, "npm")).toEqual({ ok: false, output: expect.stringContaining("EJSONPARSE") });
+    if (process.platform !== "win32") expect(await install(tmp, "no-such-pm")).toEqual({ ok: false, output: expect.stringContaining("ENOENT") });
   });
 
   test("refuses a non-empty directory without a terminal, and bad names or templates", async () => {

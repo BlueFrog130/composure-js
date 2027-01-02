@@ -15,11 +15,11 @@
     "composurejs": "workspace:*"
   },
   "devDependencies": {
-    "@cloudflare/vite-plugin": "^1.64.0",
+    "@cloudflare/vite-plugin": "^1.72.4",
     "@composurejs/cli": "workspace:*",
     "@composurejs/vite": "workspace:*",
-    "miniflare": "5.20261019.1-beta",
+    "miniflare": "5.20261217.1",
     "vite": "^8.4.6",
-    "wrangler": "^4.151.3"
+    "wrangler": "^4.177.0"
   }
 }

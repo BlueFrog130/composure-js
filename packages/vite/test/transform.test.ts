@@ -7,6 +7,7 @@ const idsIn = (out: string | undefined) => [...(out ?? "").matchAll(/__composure
 
 const counter = `
 import { Button, Container, Row, Text } from "composurejs"
+import { STEP_LIMIT } from "./limits"
 
 export const Counter = ({ count, owner }: { count: number; owner: string }) => (
   <Container>
@@ -66,6 +67,7 @@ describe("transformHandlers", () => {
   test("named() gives a stable id of your choosing", () => {
     const out = run(`
       import { Button, named } from "composurejs"
+      import { toggle } from "./roles"
       export const Roles = ({ role }: { role: string }) => <Button onClick={named("toggle-role", (c) => toggle(c, role))}>Toggle</Button>
     `);
     expect(out).toContain(`onClick={__composure_h0.bind([role])}`);
@@ -125,6 +127,33 @@ describe("transformHandlers", () => {
     ).toThrow('named("a") is used twice in this module');
   });
 
+  test("named() keeps a generated id the lock lists, with the captures its custom_ids have", () => {
+    const code = (id: string, body: string) => `import { Button, named } from "composurejs"
+      export const V = ({ a, b }) => <><Button onClick={named("${id}", () => ${body})} /><Button onClick={() => a + b} /></>`;
+    const pinned = (id: string, body: string, entry?: Record<string, { where: string; captures: string[] }>) =>
+      transformHandlers(code(id, body), "/bot/src/v.tsx", { root: ROOT, locked: () => entry })?.handlers.map((h) => [h.id, h.captures]);
+    const lock = { _gSRbP8h: { where: "src/old.tsx: Old", captures: ["b", "a"] } };
+    // In the order the buttons already sent carry them, whatever order the code reads them in now.
+    expect(pinned("_gSRbP8h", "a + b", lock)?.[0]).toEqual(["_gSRbP8h", ["b", "a"]]);
+    expect(() => pinned("_gSRbP8h", "a", lock)).toThrow('named("_gSRbP8h", ..) captures [a], but the buttons already sent with this id carry [b, a] (composure.handlers.json)');
+    expect(() => pinned("_gSRbP8i", "a", lock)).toThrow("composure.handlers.json does not list this one");
+    // No lock to check against (handlerLock: false, or the App loaded for Sync).
+    expect(pinned("_gSRbP8i", "a")?.[0]).toEqual(["_gSRbP8i", ["a"]]);
+  });
+
+  test("a handler whose generated id is given to another gets a new one", () => {
+    const own = transformHandlers(`import { Button } from "composurejs"\nexport const V = ({ n }) => <><Button onClick={() => n} /></>`, "/bot/a.tsx", { root: ROOT })!.handlers[0]!
+      .id;
+    const both = transformHandlers(
+      `import { Button, named } from "composurejs"\nexport const V = ({ n }) => <><Button onClick={() => n * 2} /><Button onClick={named("${own}", () => n)} /></>`,
+      "/bot/a.tsx",
+      { root: ROOT },
+    )!.handlers.map((h) => h.id);
+    expect(both[1]).toBe(own);
+    expect(both[0]).toMatch(/^_[\w-]{7}$/);
+    expect(both[0]).not.toBe(own);
+  });
+
   test("a module-level or imported function is wrapped as a handler; a reference held there passes on", () => {
     const out = run(`import { Button } from "composurejs"\nimport { refresh } from "./refs"\nexport const V = () => <Button onClick={refresh} />`)!;
     expect(out).toContain(`onClick={(typeof refresh === "function" ? __composure_h0.bind([]) : refresh)}`);
@@ -160,6 +189,35 @@ describe("transformHandlers", () => {
     const out = run(`import { Button, named } from "composurejs"
       export const V = ({ role }) => { const t = named("toggle", (c) => role); return <Button onClick={t} /> }`)!;
     expect(out).toContain(`const t = __composure_h0.bind([role]); return <Button onClick={t} />`);
+  });
+
+  test.each([
+    ["this", `export class Shop { price = 1; render() { return <Button onClick={(c) => c.reply(this.price)} /> } }`, "The onClick handler reads this of the function around it"],
+    ["this, in a tag", `export class Shop { render() { return <Button onClick={() => <this.Row />} /> } }`, "The onClick handler reads this of the function around it"],
+    ["super", `export class Shop extends Base { render() { return <Button onClick={() => super.render()} /> } }`, "The onClick handler reads super of the function around it"],
+    ["arguments", `export function V() { return <Button onClick={() => arguments.length} /> }`, "The onClick handler reads arguments of the function around it"],
+    ["a name nothing declares", `export const V = () => <Button onClick={() => missing()} />`, "The onClick handler reads missing, which the module neither declares nor imports"],
+    ["a tag nothing declares", `export const V = () => <Button onClick={() => <Missing />} />`, "The onClick handler reads Missing, which the module neither declares nor imports"],
+    ["a handler nothing declares", `export const V = () => <Button onClick={missing} />`, "onClick={missing}: the module neither declares nor imports missing"],
+    [
+      "a tag from a prop",
+      `export const V = ({ lib }) => <Button onClick={() => <lib.Text>x</lib.Text>} />`,
+      "<lib.Text> is defined inside a function, but the onClick handler rendering it",
+    ],
+    [
+      "a function in a case",
+      `export const V = ({ n }) => { switch (n) { case 1: const say = () => "x"; return <Button onClick={() => say()} /> } }`,
+      "The onClick handler reads say, a function",
+    ],
+    ["a let of a prop", `export const V = (props) => { let { onClick } = props; return <Button onClick={onClick} /> }`, "onClick={onClick}: onClick is declared with let"],
+  ])("a handler reading %s is a compile error", (_, code, message) => {
+    expect(() => run(`import { Button } from "composurejs"\n${code}`)).toThrow(message);
+  });
+
+  test("globals of the runtimes a bot runs on, and names the caller knows, are no errors", () => {
+    const code = `import { Button } from "composurejs"\nexport const V = () => <Button onClick={() => [console, fetch, caches, Bun, process.env, typeof missing, BUILD_ID]} />`;
+    expect(() => run(code)).toThrow("reads BUILD_ID");
+    expect(transformHandlers(code, "/bot/a.tsx", { isGlobal: () => true })).toBeDefined();
   });
 
   test("a hoisted handler may not read a function declared inside a function, its own name included", () => {
@@ -204,6 +262,45 @@ describe("transformHandlers", () => {
     expect(() => run(`import { Button } from "composurejs"\nimport { make } from "./x"\nexport const V = () => <Button onClick={make(1)} />`)).toThrow(
       "onClick={make(..)}: a handler made by a call cannot be hoisted",
     );
+  });
+
+  test("a handler prop under another name passes on as it is", () => {
+    const out = run(`import { Button } from "composurejs"
+      export const V = (props) => { const { actions } = props; const { press: go } = actions; return <><Button onClick={go} /><Button onClick={() => 1} /></> }`)!;
+    expect(out).toContain("<Button onClick={go} />");
+    expect(idsIn(out)).toHaveLength(1);
+  });
+
+  test("a function on a component's own on* prop stays one, tagged as a handler; module-level ones are wrapped", () => {
+    const out = run(`import { Button } from "composurejs"
+      import { Confirm } from "./confirm"
+      import { refresh } from "./refs"
+      export const V = ({ n }) => <Confirm onConfirm={n > 1 ? (c) => c.reply(n) : refresh} onCancel={undefined} />`)!;
+    expect(out).toContain(
+      `onConfirm={n > 1 ? __composure_h0.local((c) => c.reply(n), () => [n]) : (typeof refresh === "function" ? __composure_h1.local((...args) => refresh(...args), () => []) : refresh)}`,
+    );
+    expect(out).toContain("onCancel={undefined}");
+    expect(out).toMatch(/const __composure_h0 = __composure_handler\("_[\w-]{7}", \["n"\], \(\{ n \}\) => \(\(c\) => c\.reply\(n\)\), "src\/counter\.tsx: V"\);/);
+  });
+
+  test("one that cannot be hoisted is no error: it is tagged with the reason", () => {
+    const out = run(`import { Table } from "./table"
+      export const V = ({ rows }) => { const cell = (row) => row.name; return <Table onRow={(row) => cell(row)} /> }`)!;
+    expect(out).toContain(
+      `onRow={__composure_unhoistable((row) => cell(row), "src/counter.tsx:2:102: The onRow handler reads cell, a function declared inside a function, but the handler is hoisted to module scope: declare cell inside the handler, or at module scope")}`,
+    );
+    expect(out).toContain(`import { __unhoistable as __composure_unhoistable } from "composurejs";`);
+    expect(idsIn(out)).toEqual([]);
+  });
+
+  test("other on* values, and another library's lowercase tags, are left alone", () => {
+    const code = `import { Form } from "./form"
+      export const V = ({ onDone, items }) => {
+        let later = () => 1
+        const made = make()
+        return <><Form onA={onDone} onB={make(1)} onC={later} onD={made} onE={items.onE} onF={unknown} once={() => 1} on={() => 2} /><input onInput={() => 3} /></>
+      }`;
+    expect(run(code)).toBeUndefined();
   });
 
   test("leaves modules without handlers alone", () => {

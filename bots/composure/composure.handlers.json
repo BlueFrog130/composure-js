@@ -5,7 +5,8 @@
       "owner",
       "from",
       "to"
-    ]
+    ],
+    "hash": "XW-Oq4s8"
   },
   "_IiMVWBA": {
     "where": "src/changelog.tsx: Changelog",
@@ -14,7 +15,8 @@
       "from",
       "to",
       "newer"
-    ]
+    ],
+    "hash": "vib1WsMd"
   },
   "_WD6nO4G": {
     "where": "src/changelog.tsx: Changelog",
@@ -23,10 +25,12 @@
       "from",
       "to",
       "older"
-    ]
+    ],
+    "hash": "VLL2mCgt"
   },
   "_tHpuxl3": {
     "where": "src/feedback.tsx: FeedbackForm",
-    "captures": []
+    "captures": [],
+    "hash": "f-Fbbkvl"
   }
 }

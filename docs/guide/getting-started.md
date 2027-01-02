@@ -7,7 +7,7 @@ description: "Create a Discord bot with composurejs: scaffold it, connect it to 
 
 composurejs is a web framework for Discord. When someone uses a command or presses a button, Discord sends your bot an HTTP request, called an Interaction, and your bot's response is what they see.
 
-This page takes you from an empty folder to a counter you can press in Discord. You need Node 22.12 or later, pnpm, and a Discord server you can add a bot to.
+This page takes you from an empty folder to a counter you can press in Discord. You need Node 22.19 or later (22.12 for a bot that will run on Node or Bun), pnpm, and a Discord server you can add a bot to.
 
 ## Create a bot
 
