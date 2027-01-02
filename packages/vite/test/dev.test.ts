@@ -76,13 +76,18 @@ async function start(dev: DevOptions | undefined, logs: string[] = [], extra: In
   return (server.httpServer!.address() as AddressInfo).port;
 }
 
+/** A POST with a false signature: 401 from an App with a public key, 500 from one without. */
 function post(port: number, body: string, headers: Record<string, string> = {}): Promise<{ status: number; text: string }> {
   return new Promise((resolve, reject) => {
-    const req = httpRequest({ host: "127.0.0.1", port, path: "/interactions", method: "POST", headers: { "content-type": "application/json", ...headers } }, (res) => {
-      let text = "";
-      res.on("data", (c: Buffer) => (text += c.toString()));
-      res.on("end", () => resolve({ status: res.statusCode!, text }));
-    });
+    const signature = { "x-signature-ed25519": "0".repeat(128), "x-signature-timestamp": "1" };
+    const req = httpRequest(
+      { host: "127.0.0.1", port, path: "/interactions", method: "POST", headers: { "content-type": "application/json", ...signature, ...headers } },
+      (res) => {
+        let text = "";
+        res.on("data", (c: Buffer) => (text += c.toString()));
+        res.on("end", () => resolve({ status: res.statusCode!, text }));
+      },
+    );
     req.on("error", reject);
     req.end(body);
   });
