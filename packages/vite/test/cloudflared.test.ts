@@ -74,6 +74,21 @@ describe("resolveCloudflared", () => {
     expect(await resolveCloudflared({ ...linux, log: () => {}, fetch: noFetch, env: { PATH: dir } })).toBe(bin);
   });
 
+  test("a cached binary that no longer matches the pinned SHA-256 is downloaded again, not run", async () => {
+    const root = tempDir();
+    const linux = { root, release: RELEASE, platform: "linux", arch: "x64", env: { PATH: "" } };
+    const file = await resolveCloudflared({ ...linux, log: () => {}, fetch: serve([]) });
+    writeFileSync(file, "#!/bin/sh\necho changed\n");
+    const events: string[] = [];
+    expect(await resolveCloudflared({ ...linux, log: (m) => events.push(m), fetch: serve(events) })).toBe(file);
+    expect(events[0]).toBe(`${file} does not match its pinned SHA-256: replacing it`);
+    expect(events.filter((e) => e.startsWith("fetch "))).toHaveLength(1);
+    expect(readFileSync(file, "utf8")).toBe(LINUX_ASSET);
+    // Nor is it run when the download fails.
+    writeFileSync(file, "changed");
+    await expect(resolveCloudflared({ ...linux, log: () => {}, fetch: serve([], {}) })).rejects.toThrow("failed: 404");
+  });
+
   test("PATH is searched as on the given platform: only cloudflared.exe on Windows, whose variable may be Path", async () => {
     for (const platform of ["linux", "win32"]) {
       const { dir, bin } = installed(platform);
@@ -84,17 +99,12 @@ describe("resolveCloudflared", () => {
 
   test("macOS's release is a .tgz: the binary inside it is what's kept", async () => {
     const asset = tgz({ LICENSE: "Apache-2.0\n", cloudflared: DARWIN_BINARY });
-    const release = { version: "2026.1.0", assets: { "darwin-arm64": { file: "cloudflared-darwin-arm64.tgz", sha256: sha256(asset) } } };
-    const path = await resolveCloudflared({
-      root: tempDir(),
-      log: () => {},
-      fetch: serve([], { "cloudflared-darwin-arm64.tgz": asset }),
-      env: { PATH: "" },
-      release,
-      platform: "darwin",
-      arch: "arm64",
-    });
+    const release = { version: "2026.1.0", assets: { "darwin-arm64": { file: "cloudflared-darwin-arm64.tgz", sha256: sha256(asset), binarySha256: sha256(DARWIN_BINARY) } } };
+    const mac = { root: tempDir(), log: () => {}, env: { PATH: "" }, release, platform: "darwin", arch: "arm64" };
+    const path = await resolveCloudflared({ ...mac, fetch: serve([], { "cloudflared-darwin-arm64.tgz": asset }) });
     expect(readFileSync(path, "utf8")).toBe(DARWIN_BINARY);
+    // The cache holds the binary, which has its own pinned SHA-256.
+    expect(await resolveCloudflared({ ...mac, fetch: noFetch })).toBe(path);
   });
 
   test("a download whose SHA-256 is not the pinned one is rejected and not kept", async () => {
@@ -139,6 +149,8 @@ describe("the pinned release", () => {
     for (const asset of Object.values(CLOUDFLARED_RELEASE.assets)) {
       expect(asset!.file).toMatch(/^cloudflared-(darwin|linux|windows)-[a-z0-9]+(\.tgz|\.exe)?$/);
       expect(asset!.sha256).toMatch(/^[0-9a-f]{64}$/);
+      // Without it a .tgz's cached binary would never match, and be downloaded at every start.
+      if (asset!.file.endsWith(".tgz")) expect(asset!.binarySha256).toMatch(/^[0-9a-f]{64}$/);
     }
   });
 

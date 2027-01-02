@@ -3,10 +3,8 @@
 // connection, and any recursive lookup before that caches NXDOMAIN for 60 s, at Discord too. So it
 // is ready only once the zone's authoritative nameservers answer with an A record, and it returns
 // that IP as `address` for Repoint's probe: nothing looks the hostname up recursively before then.
-import type { ChildProcess } from "node:child_process";
 import { Resolver, resolve4, resolveNs } from "node:dns/promises";
-import { createInterface } from "node:readline";
-import type { SpawnCloudflared } from "./cloudflared.ts";
+import { connectCloudflared, type SpawnCloudflared } from "./cloudflared-process.ts";
 import type { DevLog } from "./dev-log.ts";
 import { CONNECT_LIMIT, sleep, StageError, withinLimit } from "./stage.ts";
 import type { Tunnel } from "./tunnel.ts";
@@ -54,26 +52,24 @@ export interface QuickTunnelOptions extends Pick<DevLog, "warn"> {
  */
 export async function startQuickTunnel(options: QuickTunnelOptions): Promise<Tunnel> {
   const { port, warn, dns = systemDns, interval = DNS_INTERVAL } = options;
-  const child = options.spawn(["tunnel", "--no-autoupdate", "--url", `http://localhost:${port}`], {});
-  const kill = () => void child.kill();
-  process.once("exit", kill);
-  let closing = false;
-  let connected = false;
-  const close = () =>
-    new Promise<void>((resolve) => {
-      closing = true;
-      process.off("exit", kill);
-      if (child.exitCode !== null || child.signalCode !== null) return resolve();
-      child.once("exit", () => resolve());
-      child.kill();
-    });
-  child.once("exit", (code) => {
-    if (connected && !closing) warn(`cloudflared exited (${code}); the quick tunnel is down`);
-  });
+  let url: string | undefined;
+  const { close } = await withinLimit("tunnel", options.connectLimit ?? CONNECT_LIMIT, "registered connection from cloudflared", (observe, signal) =>
+    connectCloudflared({
+      spawn: options.spawn,
+      args: ["tunnel", "--no-autoupdate", "--url", `http://localhost:${port}`],
+      name: "the quick tunnel",
+      warn,
+      signal,
+      onLine: (line) => {
+        if (line.trim()) observe(line.trim());
+        url ??= /https:\/\/[a-z0-9-]+\.trycloudflare\.com/.exec(line)?.[0];
+      },
+    }),
+  );
 
   try {
-    const url = await withinLimit("tunnel", options.connectLimit ?? CONNECT_LIMIT, "registered connection from cloudflared", (observe) => registered(child, observe));
-    connected = true;
+    // cloudflared prints the URL it was given, then connects.
+    if (!url) throw new StageError("tunnel", "cloudflared connected without printing its trycloudflare.com URL");
     const host = new URL(url).hostname;
     const zone = host.slice(host.indexOf(".") + 1);
     const address = await withinLimit("dns", options.dnsLimit ?? DNS_LIMIT, `A record for ${host} from ${zone}'s nameservers`, async (observe, signal) => {
@@ -104,35 +100,6 @@ async function nameservers(dns: QuickTunnelDns, zone: string): Promise<string[]>
   const addresses = (await Promise.all(names.map((name) => dns.resolve4(name).catch(() => [])))).flat();
   if (addresses.length === 0) throw new Error(`no address for ${zone}'s nameservers (${names.join(", ")})`);
   return addresses;
-}
-
-/** Resolves with the tunnel's URL at cloudflared's first registered connection. */
-function registered(child: ChildProcess, observe: (line: string) => void): Promise<string> {
-  return new Promise((resolve, reject) => {
-    let url: string | undefined;
-    let last = "";
-    let done = false;
-    const onLine = (line: string) => {
-      if (done) return;
-      if (line.trim()) observe((last = line.trim()));
-      url ??= /https:\/\/[a-z0-9-]+\.trycloudflare\.com/.exec(line)?.[0];
-      if (url && line.includes("Registered tunnel connection")) {
-        done = true;
-        resolve(url);
-      }
-    };
-    createInterface({ input: child.stdout! }).on("line", onLine);
-    createInterface({ input: child.stderr! }).on("line", onLine);
-    child.once("error", (error: NodeJS.ErrnoException) => {
-      done = true;
-      reject(error.code === "ENOENT" ? new StageError("tunnel", "cloudflared is not installed: install it, or set CLOUDFLARED_PATH") : error);
-    });
-    child.once("exit", (code) => {
-      if (done) return;
-      done = true;
-      reject(new StageError("tunnel", `cloudflared exited (${code}) before connecting${last ? `: ${last}` : ""}`));
-    });
-  });
 }
 
 function describeDnsError(error: unknown): string {

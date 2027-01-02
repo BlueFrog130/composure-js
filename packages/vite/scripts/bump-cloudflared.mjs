@@ -1,9 +1,11 @@
 // Pins the cloudflared release the Dev Loop downloads when none is installed (ADR 0031), and
-// regenerates src/cloudflared-release.ts: each platform's asset and the SHA-256 of its bytes.
+// regenerates src/cloudflared-release.ts: each platform's asset and the SHA-256 of its bytes
+// (and of the binary inside, for a .tgz). Run pnpm fmt after it.
 //   node scripts/bump-cloudflared.mjs [version]   (default: the latest release)
 // Every asset is downloaded and hashed here; GitHub's own digest, when it lists one, must agree.
 import { createHash } from "node:crypto";
 import { writeFileSync } from "node:fs";
+import { fromTarball } from "../src/cloudflared.ts";
 
 const repo = "cloudflare/cloudflared";
 
@@ -28,22 +30,25 @@ if (!response.ok) throw new Error(`Fetching ${api} failed: ${response.status}`);
 const release = await response.json();
 const version = release.tag_name;
 
+const hashOf = (bytes) => createHash("sha256").update(bytes).digest("hex");
+
+/** Each asset's file → its fields in the generated table. */
 const hashes = new Map();
 for (const file of new Set(Object.values(TARGETS))) {
   const listed = release.assets.find((asset) => asset.name === file);
   if (!listed) throw new Error(`cloudflared ${version} has no ${file}`);
   const download = await fetch(`https://github.com/${repo}/releases/download/${version}/${file}`);
   if (!download.ok) throw new Error(`Downloading ${file} failed: ${download.status}`);
-  const sha256 = createHash("sha256")
-    .update(new Uint8Array(await download.arrayBuffer()))
-    .digest("hex");
+  const bytes = new Uint8Array(await download.arrayBuffer());
+  const sha256 = hashOf(bytes);
   if (listed.digest && listed.digest !== `sha256:${sha256}`) throw new Error(`${file} hashes to ${sha256}, but GitHub lists ${listed.digest}`);
-  hashes.set(file, sha256);
+  const binary = file.endsWith(".tgz") ? `, binarySha256: "${hashOf(fromTarball(bytes, file))}"` : "";
+  hashes.set(file, `sha256: "${sha256}"${binary}`);
   console.log(`${file} ${sha256}`);
 }
 
 const entries = Object.entries(TARGETS)
-  .map(([target, file]) => `    "${target}": { file: "${file}", sha256: "${hashes.get(file)}" },`)
+  .map(([target, file]) => `    "${target}": { file: "${file}", ${hashes.get(file)} },`)
   .join("\n");
 writeFileSync(
   new URL("../src/cloudflared-release.ts", import.meta.url),
@@ -52,7 +57,8 @@ writeFileSync(
 /** A cloudflared release, and the asset for each \`\${process.platform}-\${process.arch}\` with its SHA-256. */
 export interface CloudflaredRelease {
   version: string
-  assets: Partial<Record<string, { file: string; sha256: string }>>
+  /** \`binarySha256\`: of the binary inside a \`.tgz\`, which is what the cache holds. */
+  assets: Partial<Record<string, { file: string; sha256: string; binarySha256?: string }>>
 }
 
 /** The cloudflared release the Dev Loop downloads when none is installed. */

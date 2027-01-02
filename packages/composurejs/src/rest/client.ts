@@ -1,11 +1,12 @@
-// REST over an injectable Transport (ADR 0006). Rate limits: each bucket's remaining count is
-// tracked per isolate from Discord's headers, so a request waits before it would be limited, and a
-// 429 is still waited out; a wait longer than `maxRateLimitWait` throws instead. Requests that are
-// safe to repeat (not POST) are retried on network errors, timeouts and 5xx.
+// REST over an injectable Transport (ADR 0006). A request waits its turn in its rate limit bucket
+// (rate-limits.ts), and a 429 is still waited out; a wait longer than `maxRateLimitWait` throws
+// instead. Requests that are safe to repeat (not POST) are retried on network errors, timeouts and 5xx.
 import type { Upload } from "../components.ts";
 import { DiscordApiError, RateLimitedError, RequestTimeoutError, TransportError } from "../errors.ts";
 import { defaultLogger, type Logger } from "../log.ts";
 import { DISCORD_API, fetchTransport, formData, type Transport } from "../transport.ts";
+import { POLL, Turn } from "./rate-limits.ts";
+import type { OperationRoutes } from "./operations.d.ts";
 import type { operations } from "./schema.d.ts";
 
 export type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
@@ -13,12 +14,13 @@ export type Op = keyof operations;
 
 /** One Endpoint: method and path template exactly as in Discord's OpenAPI spec, plus its operationId. */
 export interface Route<O extends Op = Op> {
-  readonly method: Method;
-  readonly path: string;
+  readonly method: OperationRoutes[O][0];
+  readonly path: OperationRoutes[O][1];
   readonly op: O;
 }
 
-export function route<O extends Op>(method: Method, path: string, op: O): Route<O> {
+/** Declares an Endpoint by the operationId in Discord's spec, which its method and path must match. */
+export function route<O extends Op>(method: OperationRoutes[O][0], path: OperationRoutes[O][1], op: O): Route<O> {
   return { method, path, op };
 }
 
@@ -36,26 +38,35 @@ export type ResponseBody<O extends Op> = operations[O]["responses"] extends infe
 /** The query parameters of operation `O`. */
 export type Query<O extends Op> = operations[O]["parameters"] extends { query?: infer Q } ? { [K in keyof NonNullable<Q>]?: NonNullable<Q>[K] | undefined } : never;
 
+/** The path parameters of operation `O`, by name; `never` when it has none. */
+export type PathParams<O extends Op> = operations[O]["parameters"] extends { path: infer P extends object } ? { [K in keyof P]: string } : never;
+
 export interface RestOptions {
-  /** Default `fetch`. */
+  /** Default `fetch`. Clients with the same Transport (and authorization) share their rate limits, so pass one function, not a new one per client. */
   transport?: Transport | undefined;
-  /** Longest 429 wait, in ms, before throwing {@link RateLimitedError}. Default 2000 (Sync uses 60000). */
+  /**
+   * Longest wait for one rate limit window to end, in ms, before throwing {@link RateLimitedError}.
+   * A burst that takes several windows waits for each. Default 2000 (Sync uses 60000).
+   */
   maxRateLimitWait?: number | undefined;
   logger?: Logger | undefined;
   /** Default `https://discord.com/api/v10`. */
   apiBase?: string | undefined;
-  /** Longest wait for one attempt's response, in ms, before {@link RequestTimeoutError}. Default 10000. */
+  /** Longest wait for one attempt's response, in ms, its body included, before {@link RequestTimeoutError}. Default 10000. */
   timeout?: number | undefined;
   /** @internal The Owning Route Views sent through this client mark their handlers with (ADR 0026). */
   route?: string | undefined;
 }
 
-export interface RequestInit {
+/** What a request to an Endpoint takes, typed from the spec by its operation. */
+export type RequestInit<O extends Op> = RequestInput<O> &
   /** Path parameters by name, as in the template. */
-  params?: Record<string, string>;
-  query?: Record<string, string | number | boolean | undefined> | undefined;
+  ([PathParams<O>] extends [never] ? { params?: undefined } : { params: PathParams<O> });
+
+interface RequestInput<O extends Op> {
+  query?: Query<O> | undefined;
   /** A JSON body. */
-  body?: unknown;
+  body?: RequestBody<O> | undefined;
   /** Files: the body is sent as multipart, `payload_json` plus `files[n]`. */
   files?: readonly Upload[] | undefined;
   /** `X-Audit-Log-Reason`. */
@@ -63,6 +74,10 @@ export interface RequestInit {
   /** A prebuilt multipart body, sent as is. */
   multipart?: FormData | undefined;
 }
+
+/** {@link RequestInit} of any operation. */
+type Init = Omit<RequestInput<Op>, "query" | "body"> & { params?: Record<string, string>; query?: Record<string, QueryValue>; body?: unknown };
+type QueryValue = string | number | boolean | readonly string[] | undefined;
 
 declare const __COMPOSURE_VERSION__: string | undefined;
 const VERSION = typeof __COMPOSURE_VERSION__ === "string" ? __COMPOSURE_VERSION__ : "dev";
@@ -72,14 +87,6 @@ const MAX_LIMITED = 2;
 /** Delays before retrying a request that is safe to repeat, after a network error, timeout or 5xx. */
 const RETRY_DELAYS = [250, 1000];
 const RETRY_STATUS = new Set([500, 502, 503, 504]);
-/** Path parameters that give a route its own rate limit bucket. */
-const MAJOR_PARAMS = ["channel_id", "guild_id", "webhook_id", "webhook_token"];
-
-// Per isolate: the bucket each route is in, and each bucket's state (ADR 0006).
-const bucketOfRoute = new Map<string, string>();
-const buckets = new Map<string, { remaining: number; resetAt: number }>();
-const MAX_TRACKED = 500;
-
 /** Sends requests to Discord; the Bot and Interaction Clients build on it. */
 export class RestClient {
   readonly #authorization: string | undefined;
@@ -102,25 +109,33 @@ export class RestClient {
   }
 
   /** Sends one request to `route`, decoding the JSON response (`undefined` for 204). */
-  async request<O extends Op>(route: Route<O>, init: RequestInit = {}): Promise<ResponseBody<O>> {
+  async request<O extends Op>(route: Route<O>, ...[typed]: [PathParams<O>] extends [never] ? [init?: RequestInit<O>] : [init: RequestInit<O>]): Promise<ResponseBody<O>> {
+    const init = (typed ?? {}) as Init;
     const template = `${route.method} ${route.path}`;
     const url = this.#base + fillPath(route.path, init.params ?? {}) + queryString(init.query);
+    const turn = new Turn(this.#transport, this.#authorization ?? "-", template, init.params);
+    try {
+      return await this.#attempts(route, template, url, init, turn);
+    } finally {
+      turn.leave();
+    }
+  }
+
+  /** Sends the request in its turn, again after a 429 or a failure worth a retry. */
+  async #attempts<O extends Op>(route: Route<O>, template: string, url: string, init: Init, turn: Turn): Promise<ResponseBody<O>> {
     const repeatable = route.method !== "POST";
-    const auth = this.#authorization ?? "-";
-    const routeKey = `${auth} ${template}`;
-    const major = MAJOR_PARAMS.map((name) => init.params?.[name] ?? "").join("/");
-    const bucketKey = () => `${auth} ${bucketOfRoute.get(routeKey) ?? template} ${major}`;
     const failed = (error: unknown) => transportError(template, error, init.params);
     let limited = 0;
     let retries = 0;
 
     for (;;) {
-      const wait = waitFor(bucketKey());
-      if (wait > this.#maxWait) {
-        this.#logger.warn({ msg: "Rate limit bucket used up; giving up", route: template, retryAfter: wait / 1000 });
-        throw new RateLimitedError(template, wait / 1000, false);
+      for (let wait; (wait = turn.next()) > 0; await sleep(wait)) {
+        // A look at the bucket every POLL ms is not a rate limit wait: it is for an answer on its way.
+        if (wait <= Math.max(this.#maxWait, POLL)) continue;
+        const global = turn.global;
+        this.#logger.warn({ msg: "Rate limit bucket used up; giving up", route: template, retryAfter: wait / 1000, global });
+        throw new RateLimitedError(template, wait / 1000, global);
       }
-      if (wait > 0) await sleep(wait);
 
       const headers = new Headers({ "User-Agent": USER_AGENT });
       if (this.#authorization) headers.set("Authorization", this.#authorization);
@@ -130,12 +145,14 @@ export class RestClient {
       else if (init.files?.length) body = formData(init.body ?? {}, init.files);
       else if (init.body !== undefined) {
         headers.set("Content-Type", "application/json");
-        body = JSON.stringify(init.body);
+        // Discord takes permission sets as decimal strings.
+        body = JSON.stringify(init.body, (_, value: unknown) => (typeof value === "bigint" ? String(value) : value));
       }
 
       let response: Response;
+      let text: string;
       try {
-        response = await this.#send(url, { method: route.method, headers, ...(body !== undefined && { body }) }, template, failed);
+        [response, text] = await this.#send(url, { method: route.method, headers, ...(body !== undefined && { body }) }, template, turn, failed);
       } catch (error) {
         const delay = RETRY_DELAYS[retries];
         if (!repeatable || delay === undefined) throw error;
@@ -145,38 +162,39 @@ export class RestClient {
         continue;
       }
       this.#logger.debug({ msg: "REST response", route: template, status: response.status });
-      track(routeKey, bucketKey, response.headers);
 
       const delay = RETRY_DELAYS[retries];
       if (RETRY_STATUS.has(response.status) && repeatable && delay !== undefined) {
         retries++;
-        await response.body?.cancel().catch(() => {});
         this.#logger.debug({ msg: "Discord answered 5xx; retrying", route: template, status: response.status });
         await sleep(delay);
         continue;
       }
       if (response.status === 429) {
-        const limit = (await readJson(response, failed)) as { retry_after?: number; global?: boolean } | undefined;
+        const limit = parseJson(text) as { retry_after?: number; global?: boolean } | undefined;
         const retryAfter = limit?.retry_after ?? Number(response.headers.get("Retry-After") ?? 1);
         const global = limit?.global ?? false;
+        turn.limited(retryAfter * 1000, response, global);
         if (retryAfter * 1000 > this.#maxWait || ++limited > MAX_LIMITED) {
           this.#logger.warn({ msg: "Rate limited; giving up", route: template, retryAfter, global });
           throw new RateLimitedError(template, retryAfter, global);
         }
         this.#logger.debug({ msg: "Rate limited; waiting", route: template, retryAfter });
-        await sleep(retryAfter * 1000);
         continue;
       }
       if (!response.ok) {
-        const error = (await readJson(response, failed)) as { code?: number; message?: string; errors?: unknown } | undefined;
+        const error = parseJson(text) as { code?: number; message?: string; errors?: unknown } | undefined;
         throw new DiscordApiError(response.status, error?.code, template, error?.errors, error?.message ?? response.statusText);
       }
-      return (response.status === 204 ? undefined : await readJson(response, failed)) as ResponseBody<O>;
+      return (response.status === 204 ? undefined : parseJson(text)) as ResponseBody<O>;
     }
   }
 
-  /** One attempt, bounded by the timeout. The signal aborts `fetch`; the race covers Transports that ignore it. */
-  async #send(url: string, init: globalThis.RequestInit, template: string, failed: (error: unknown) => TransportError): Promise<Response> {
+  /**
+   * One attempt: the response and its body, both bounded by the timeout, since a body can stall too.
+   * The signal aborts `fetch`; the race covers Transports that ignore it.
+   */
+  async #send(url: string, init: globalThis.RequestInit, template: string, turn: Turn, failed: (error: unknown) => TransportError): Promise<[Response, string]> {
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     const timedOut = new Promise<never>((_, reject) => {
@@ -186,35 +204,17 @@ export class RestClient {
       }, this.#timeout);
     });
     try {
-      return await Promise.race([this.#transport(new Request(url, { ...init, signal: controller.signal })), timedOut]);
+      const response = await Promise.race([this.#transport(new Request(url, { ...init, signal: controller.signal })), timedOut]);
+      turn.done(response);
+      return [response, await Promise.race([response.text(), timedOut])];
     } catch (error) {
+      turn.done();
       // Only the timeout aborts; a Transport may reject on that before `timedOut` does.
       throw controller.signal.aborted ? new RequestTimeoutError(template, this.#timeout) : failed(error);
     } finally {
       clearTimeout(timer);
     }
   }
-}
-
-/** How long a request must wait for its bucket, in ms: 0 unless the bucket is used up. */
-function waitFor(key: string): number {
-  const state = buckets.get(key);
-  if (!state || state.remaining > 0) return 0;
-  return Math.max(0, state.resetAt - Date.now());
-}
-
-/** Records a response's `X-RateLimit-*` headers for its bucket. */
-function track(routeKey: string, bucketKey: () => string, headers: Headers): void {
-  const bucket = headers.get("X-RateLimit-Bucket");
-  if (bucket) bucketOfRoute.set(routeKey, bucket);
-  const remaining = headers.get("X-RateLimit-Remaining");
-  const resetAfter = headers.get("X-RateLimit-Reset-After");
-  if (remaining === null || resetAfter === null) return;
-  const now = Date.now();
-  buckets.set(bucketKey(), { remaining: Number(remaining), resetAt: now + Number(resetAfter) * 1000 });
-  // Interaction tokens make many short-lived buckets on a long-running server: forget expired ones.
-  if (buckets.size > MAX_TRACKED) for (const [key, state] of buckets) if (state.resetAt <= now) buckets.delete(key);
-  if (bucketOfRoute.size > MAX_TRACKED) bucketOfRoute.clear();
 }
 
 /** REST authorized by the bot token: `c.bot`. */
@@ -234,10 +234,11 @@ function fillPath(template: string, params: Record<string, string>): string {
   });
 }
 
-function queryString(query: RequestInit["query"]): string {
+function queryString(query: Init["query"]): string {
   if (!query) return "";
-  const entries = Object.entries(query).filter(([, v]) => v !== undefined) as [string, string | number | boolean][];
-  return entries.length > 0 ? `?${new URLSearchParams(entries.map(([k, v]) => [k, String(v)]))}` : "";
+  // A list repeats its name, the OpenAPI default, which Discord's spec never overrides.
+  const entries = Object.entries(query).flatMap(([name, value]) => (value === undefined ? [] : [value].flat().map((v) => [name, String(v)])));
+  return entries.length > 0 ? `?${new URLSearchParams(entries)}` : "";
 }
 
 /**
@@ -254,10 +255,7 @@ function transportError(route: string, error: unknown, params: Record<string, st
   return new TransportError(route, safe(thrown.code) ?? safe(cause.code), message);
 }
 
-async function readJson(response: Response, failed: (error: unknown) => TransportError): Promise<unknown> {
-  const text = await response.text().catch((error: unknown) => {
-    throw failed(error);
-  });
+function parseJson(text: string): unknown {
   if (!text) return undefined;
   try {
     return JSON.parse(text);

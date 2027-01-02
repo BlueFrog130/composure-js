@@ -4,9 +4,9 @@ import type { Upload } from "../components.ts";
 import { type InteractionResponse, MessageFlags } from "../discord.ts";
 import { DiscordApiError } from "../errors.ts";
 import { type RequestBody, type ResponseBody, RestClient, type RestOptions } from "./client.ts";
-import { ROUTES } from "./endpoints.ts";
 import { type MessageInput, toMessageBody } from "./message.ts";
 import { asEdit, hasFlag, type Json, type Shown } from "../response.ts";
+import * as ROUTES from "./routes.ts";
 import { multipart } from "../transport.ts";
 
 type EditBody = RequestBody<"update_original_webhook_message">;
@@ -88,7 +88,7 @@ export class InteractionClient {
   /** Answers the Interaction through the callback endpoint instead of the HTTP response. */
   callback(response: InteractionResponse, files: readonly Upload[] = []): Promise<unknown> {
     const params = { interaction_id: this.interactionId, interaction_token: this.token };
-    if (files.length === 0) return this.#rest.request(ROUTES.createInteractionResponse, { params, body: response });
+    if (files.length === 0) return this.#rest.request(ROUTES.createInteractionResponse, { params, body: response as RequestBody<"create_interaction_response"> });
     return this.#rest.request(ROUTES.createInteractionResponse, { params, multipart: multipart(response as { data?: object }, files) });
   }
 

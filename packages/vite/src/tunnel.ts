@@ -1,5 +1,6 @@
 // The Dev Loop's Tunnel (ADR 0031): a public URL reaching `vite dev`, whichever kind `dev.tunnel` picks.
-import { resolveCloudflared, type SpawnCloudflared, spawnCloudflared } from "./cloudflared.ts";
+import { type SpawnCloudflared, spawnCloudflared } from "./cloudflared-process.ts";
+import { resolveCloudflared } from "./cloudflared.ts";
 import type { DevLog } from "./dev-log.ts";
 import { startNamedTunnel } from "./named-tunnel.ts";
 import { startQuickTunnel } from "./quick-tunnel.ts";

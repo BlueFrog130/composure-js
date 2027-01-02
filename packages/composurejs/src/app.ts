@@ -12,6 +12,7 @@ import { handleInteraction, serverError } from "./pipeline.ts";
 import type { Output } from "./response.ts";
 import { fetchTransport, type Transport } from "./transport.ts";
 import type { BindingsOf, DataOf, Env, MaybePromise, Platform } from "./types.ts";
+import { importPublicKey } from "./verify.ts";
 
 export interface AppOptions<E extends Env> {
   /** Credentials, or a loader run once per isolate. Default: `credentialsFromEnv(env)`. */
@@ -27,7 +28,7 @@ export interface AppOptions<E extends Env> {
   maxSignatureAge?: number;
   /** Sends REST requests (ADR 0006). Default `fetch`; tests inject a MockTransport. */
   transport?: Transport;
-  /** Longest 429 wait at runtime, in ms, before throwing. Default 2000. */
+  /** Longest wait for one rate limit window to end, in ms, before a REST request throws `RateLimitedError`. Default 2000. */
   maxRateLimitWait?: number;
   /**
    * Longest wait for the `credentials` or `data` loader, in ms, before the request fails and the
@@ -92,7 +93,7 @@ export interface Built<E extends Env = Env> {
 class Loaded<T> {
   #loading: Promise<T> | undefined;
 
-  get(option: string, load: () => MaybePromise<T>, timeout: number, platform: Platform | undefined): Promise<T> {
+  get(option: string, load: () => MaybePromise<T>, timeout = 10_000, platform?: Platform): Promise<T> {
     if (this.#loading) return this.#loading;
     const loading = (async () => {
       const loaded = await raceTimer((async () => load())(), timeout);
@@ -185,11 +186,10 @@ export class App<E extends Env = Env> {
   readonly fetch = async (request: Request, env?: BindingsOf<E>, platform?: Platform): Promise<Response> => {
     const receivedAt = Date.now();
     const bindings = (env ?? {}) as BindingsOf<E>;
-    const { credentials = credentialsFromEnv, data, loadTimeout = 10_000 } = this.#options;
     try {
       return await handleInteraction(this, request, {
-        credentials: typeof credentials === "function" ? () => this.#credentials.get("credentials", () => credentials(bindings), loadTimeout, platform) : credentials,
-        loadData: () => (data ? this.#data.get("data", () => data(bindings), loadTimeout, platform) : (undefined as DataOf<E>)),
+        credentials: () => this.#loadCredentials(bindings, platform),
+        loadData: () => this.#data.get("data", () => this.#loadData(bindings), this.#options.loadTimeout, platform),
         env: bindings,
         platform,
         receivedAt,
@@ -199,6 +199,20 @@ export class App<E extends Env = Env> {
       return serverError();
     }
   };
+
+  /**
+   * For a server at startup: resolves the Credentials before a request needs them (without loading
+   * Bot Data) and logs what is wrong. Never rejects: a failure is not cached, so the next request
+   * tries again.
+   * @internal
+   */
+  async checkCredentials(env: BindingsOf<E>): Promise<void> {
+    try {
+      await importPublicKey((await this.#loadCredentials(env)).publicKey);
+    } catch (error) {
+      this.#log().error({ msg: "No usable Credentials; every Interaction is answered with 500 until they load", error: serializeError(error) });
+    }
+  }
 
   /** @internal */
   get [INTERNAL]() {
@@ -214,6 +228,11 @@ export class App<E extends Env = Env> {
   #log(): Logger {
     const { logger } = this.#options;
     return (this.#logger ??= logger === undefined ? defaultLogger() : typeof (logger as Logger).error === "function" ? (logger as Logger) : createLogger(logger as LoggerOptions));
+  }
+
+  #loadCredentials(env: BindingsOf<E>, platform?: Platform): MaybePromise<Credentials> {
+    const { credentials = credentialsFromEnv, loadTimeout } = this.#options;
+    return typeof credentials === "function" ? this.#credentials.get("credentials", () => credentials(env), loadTimeout, platform) : credentials;
   }
 
   async #loadData(env: BindingsOf<E>): Promise<DataOf<E>> {

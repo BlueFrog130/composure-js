@@ -1,6 +1,6 @@
 # An Entry Point is a Command; Sync never drops a stored one
 
-An app with Activities enabled has one Entry Point: a global Command of type 4, without Options, that opens its Activity from the App Launcher. Discord creates one named "Launch" itself and rejects a bulk overwrite that leaves it out. Sync knew nothing of type 4, so it planned to delete that Command, and the overwrite failed.
+An app with Activities enabled has one Entry Point: a global Command of type 4, without Options, that opens its Activity from the App Launcher. Discord creates one named "Launch" itself. Sync knew nothing of type 4, so it planned to delete that Command. Discord's docs do not say what a bulk overwrite without it does; it is reported to be rejected, and if it were not, the overwrite would remove what Discord set up. Either way Sync must send it back.
 
 **Sync.** A stored Entry Point the App does not define is carried through: it goes back in the bulk overwrite as stored, by its id, and the plan notes it as kept rather than listing a change. Leaving it out is never a deletion, since the code cannot tell "remove it" from "never heard of it", and Discord would refuse. One the App does define is matched to the stored one by type, not by name, and sent with the stored id: an app has only one, so another name is a rename (`Launch → Play`), and the first Sync takes over Discord's own. Guild targets never get one, because Discord has no guild Entry Points: `--guild` and dev Sync leave it out with a note.
 
