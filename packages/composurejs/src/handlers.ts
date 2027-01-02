@@ -1,8 +1,10 @@
 // Inline Handlers (ADR 0015). @composurejs/vite hoists every `onClick` / `onSelect` / `onSubmit`
 // written as a function into a module-level `__handler(id, captures, make, where)` and rewrites its
 // site to `ref.bind([values])`; a local function an `on*` prop names, or a function on a component's
-// own `on*` prop, stays one and is tagged, `ref.local(fn, () => [values])`: its reference is made when it renders. Registering happens when the module loads, so every handler a bot's
-// bundle contains is known before its first click. A `custom_id` is `id:capturedValue:..`.
+// own `on*` prop, stays one and is tagged, `ref.local(fn, () => [values])`: its reference is made
+// when it renders. Registering happens when the module loads, so every handler a bot's bundle
+// contains is known before its first click. A `custom_id` is `id:capturedValue:..`, with the Owning
+// Route after the id, `id~route:..` (ADR 0026).
 import type { APIInteractionDataResolved, APIMessageComponentInteraction, APIModalSubmitInteraction } from "discord-api-types/v10";
 import { decodeValue, encodeValue, FAIL, type Fail, joinFields, prefixOf, splitFields } from "./codec.ts";
 import type { Context } from "./context.ts";

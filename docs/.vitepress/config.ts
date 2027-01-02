@@ -3,7 +3,7 @@ import { defineConfig } from "vitepress";
 import { pageHead, SITE, writeLlms } from "./seo";
 
 // Every ```ts twoslash / ```tsx twoslash block is compiled against the built packages: a type
-// error fails `pnpm -C docs build`, so the docs cannot drift from the API (kickoff lesson 19).
+// error fails `pnpm -C docs build`, so the docs cannot drift from the API.
 export default defineConfig({
   title: "composurejs",
   description: "A web framework for Discord bots, in TypeScript and JSX",

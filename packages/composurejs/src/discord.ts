@@ -5,7 +5,6 @@ import type {
   APIApplicationCommandInteraction,
   APIChatInputApplicationCommandInteraction,
   APIEntitlement,
-  APIInteraction,
   APIInteractionGuildMember,
   APIInteractionResponse,
   APIMessageComponentInteraction,
@@ -25,7 +24,6 @@ export type Interaction =
   | APIModalSubmitInteraction;
 
 export type ChatInputInteraction = APIChatInputApplicationCommandInteraction;
-export type KnownInteraction = APIInteraction;
 
 export const InteractionType = {
   Ping: 1,

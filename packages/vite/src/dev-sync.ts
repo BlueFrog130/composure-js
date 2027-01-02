@@ -1,4 +1,4 @@
-// dev Sync (ADR 0031, unchanged from 0017): in `vite dev`, the App's Commands are synced to the
+// dev Sync (ADR 0031): in `vite dev`, the App's Commands are synced to the
 // dev guild on start and after each source change. Independent of the Tunnel.
 import type { Transport } from "composurejs";
 import { apply, isGuildId, plan, summary } from "composurejs/sync";

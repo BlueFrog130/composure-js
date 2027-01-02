@@ -1,5 +1,5 @@
-// The Endpoints (ADR 0006), by Discord's resources. Plain functions taking the client first, so a bundle keeps only those it calls. Their
-// routes are in routes.ts.
+// The Endpoints (ADR 0006), by Discord's resources. Plain functions taking the client first, so a
+// bundle keeps only those it calls. Their routes are in routes.ts.
 import type { Upload } from "../message-parts.ts";
 import { withMentions } from "../response.ts";
 import { type MessageInput, toMessageBody } from "./message.ts";

@@ -52,7 +52,7 @@ export type FormValues<F extends Fields> = { -readonly [K in keyof F]: F[K]["__v
 export type FormPrefill<F extends Fields> = { -readonly [K in keyof F]?: F[K]["__prefill"] | undefined };
 
 /** Holds the Form's renderer, so render reaches it without bundling Forms for bots that use none. */
-export const FORM = Symbol.for("composurejs.form");
+const FORM = Symbol.for("composurejs.form");
 
 /** A typed definition of a modal's inputs, made with {@link form}. */
 export interface Form<V = Record<string, unknown>, P = Partial<V>> {
@@ -65,10 +65,6 @@ export interface Form<V = Record<string, unknown>, P = Partial<V>> {
   readonly __values?: V;
   /** Types only. */
   readonly __prefill?: P;
-}
-
-export function isForm(value: unknown): value is Form {
-  return typeof value === "object" && value !== null && typeof (value as Partial<Form>)[FORM] === "function";
 }
 
 /** Field keys are input custom_ids: letters, digits, `_` and `-`. */

@@ -1,4 +1,4 @@
-// Which Form each `onSubmit` answers (composurejs ADR 0028): a submit is checked against the Form as
+// Which Form each `onSubmit` answers (ADR 0028): a submit is checked against the Form as
 // the running code defines it, so the hoisted handler must know it without a modal being rendered.
 import { declaredFunction, findScope, handlerLeaves, type Node, type Scope, walk } from "./scope.ts";
 
